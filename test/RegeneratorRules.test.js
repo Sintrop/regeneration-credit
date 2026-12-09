@@ -609,6 +609,122 @@ describe("RegeneratorRules", () => {
       });
     });
 
+    context("when the regenerator is denied", () => {
+      context("without valid inspections", () => {
+        beforeEach(async () => {
+          await instance.afterRequestInspection(prod1Address);
+          await instance.removePoolLevels(prod1Address);
+        });
+
+        it("reverts with a positive score", async () => {
+          await expect(instance.afterRealizeInspection(prod1Address, 10, 1)).to.be.revertedWith("Regenerator denied");
+        });
+
+        it("reverts with a zero score", async () => {
+          await expect(instance.afterRealizeInspection(prod1Address, 0, 1)).to.be.revertedWith("Regenerator denied");
+        });
+
+        context("after the reverted call", () => {
+          beforeEach(async () => {
+            await expect(instance.afterRealizeInspection(prod1Address, 10, 1)).to.be.reverted;
+          });
+
+          it("does not count the inspection nor the score", async () => {
+            const regenerator = await instance.getRegenerator(prod1Address);
+
+            expect(regenerator.totalInspections).to.equal(0);
+            expect(regenerator.regenerationScore.score).to.equal(0);
+          });
+
+          it("keeps the pending inspection", async () => {
+            const regenerator = await instance.getRegenerator(prod1Address);
+
+            expect(regenerator.pendingInspection).to.equal(true);
+          });
+
+          it("does not count the area", async () => {
+            expect(await instance.verifiedArea()).to.equal(0);
+            expect(await instance.regenerationArea()).to.equal(0);
+          });
+
+          it("does not mark the regenerator as impact regenerator", async () => {
+            const era = await instance.poolCurrentEra();
+
+            expect(await instance.impactRegenerators(prod1Address)).to.equal(false);
+            expect(await instance.newCertificationRegenerators(era)).to.equal(0);
+          });
+        });
+      });
+
+      context("with a valid inspection", () => {
+        beforeEach(async () => {
+          await instance.afterRealizeInspection(prod1Address, 10, 1);
+          await instance.removePoolLevels(prod1Address);
+        });
+
+        it("reverts a new inspection", async () => {
+          await expect(instance.afterRealizeInspection(prod1Address, 10, 2)).to.be.revertedWith("Regenerator denied");
+        });
+
+        it("keeps the inspections, the score and the certification count after the reverted call", async () => {
+          await expect(instance.afterRealizeInspection(prod1Address, 10, 2)).to.be.reverted;
+
+          const regenerator = await instance.getRegenerator(prod1Address);
+          const era = await instance.poolCurrentEra();
+
+          expect(regenerator.totalInspections).to.equal(1);
+          expect(regenerator.regenerationScore.score).to.equal(10);
+          expect(await instance.newCertificationRegenerators(era)).to.equal(1);
+          expect(await instance.verifiedArea()).to.equal(0);
+        });
+
+        it("still allows the valid inspection to be invalidated", async () => {
+          await instance.decrementInspections(prod1Address);
+
+          const regenerator = await instance.getRegenerator(prod1Address);
+
+          expect(regenerator.totalInspections).to.equal(0);
+          expect(await instance.impactRegenerators(prod1Address)).to.equal(false);
+          expect(await instance.verifiedArea()).to.equal(0);
+        });
+      });
+
+      context("when the regenerator is in the pool", () => {
+        beforeEach(async () => {
+          await instance.afterRealizeInspection(prod1Address, 25, 1);
+          await instance.afterRealizeInspection(prod1Address, 25, 2);
+          await instance.afterRealizeInspection(prod1Address, 25, 3);
+          await instance.removePoolLevels(prod1Address);
+        });
+
+        it("does not add levels to the pool", async () => {
+          const levelsBefore = await regeneratorPool.eraLevels(1, prod1Address);
+
+          await expect(instance.afterRealizeInspection(prod1Address, 25, 4)).to.be.revertedWith("Regenerator denied");
+
+          expect(await regeneratorPool.eraLevels(1, prod1Address)).to.equal(levelsBefore);
+          expect((await instance.getRegenerator(prod1Address)).totalInspections).to.equal(3);
+        });
+      });
+
+      context("with another regenerator", () => {
+        beforeEach(async () => {
+          await addRegenerator("Regenerator B", prod2Address);
+          await instance.removePoolLevels(prod1Address);
+        });
+
+        it("realizes the inspection of the other regenerator", async () => {
+          await instance.afterRealizeInspection(prod2Address, 10, 1);
+
+          const regenerator = await instance.getRegenerator(prod2Address);
+
+          expect(regenerator.totalInspections).to.equal(1);
+          expect(await instance.verifiedArea()).to.equal(2500);
+          expect(await instance.regenerationArea()).to.equal(2500);
+        });
+      });
+    });
+
     context("with not allowed user", () => {
       it("should return error message", async () => {
         await expect(instance.connect(prod1Address).afterRealizeInspection(prod1Address, 50, 1)).to.be.revertedWith(

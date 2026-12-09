@@ -367,7 +367,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard {
    * Sets the `_pendingInspection` status to `false`, increments the regenerator's total inspections
    * and updates their regeneration score.
    * @dev This function is intended to be called by a whitelisted external contract, the InspectionRules
-   * after an inspection is completed.
+   * after an inspection is completed. A denied regenerator cannot receive an inspection.
    * @param addr The regenerator's wallet address.
    * @param score The score obtained from the realized inspection, to be added to the regenerator's total score.
    * @param inspectionId The id of the realized inspection.
@@ -379,6 +379,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard {
     uint64 inspectionId
   ) external mustBeAllowedCaller mustBeContractCall(inspectionRulesAddress) nonReentrant returns (uint256) {
     require(score <= MAX_SCORE, "Maximum score");
+    require(!regenerators[addr].isFullyInvalidated, "Regenerator denied");
     require(!processedInspections[inspectionId], "Inspection results already submitted");
 
     processedInspections[inspectionId] = true;

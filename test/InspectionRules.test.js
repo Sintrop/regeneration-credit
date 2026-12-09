@@ -1213,6 +1213,244 @@ describe("InspectionRules", () => {
         ).to.be.revertedWith("Only inspectors");
       });
     });
+
+    context("when the regenerator is denied after the inspection is accepted", () => {
+      const regeneratorArea = 25000;
+      const regenerator2Area = 10000;
+
+      const denyByVotes = async (userAddress) => {
+        await validationRules.connect(user1Address).addUserValidation(userAddress, "justification");
+        await validationRules.connect(user2Address).addUserValidation(userAddress, "justification");
+      };
+
+      beforeEach(async () => {
+        await communityRules.setContractCall(owner, validationRules.target);
+        await addInvitation(owner, user1Address, userTypes.Developer, owner);
+        await addInvitation(owner, user2Address, userTypes.Developer, owner);
+        await addDeveloper("User 1", user1Address);
+        await addDeveloper("User 2", user2Address);
+      });
+
+      context("when it is the first inspection of the regenerator", () => {
+        beforeEach(async () => {
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+
+          await denyByVotes(regeneratorAddress);
+        });
+
+        it("denies the regenerator and removes its declared area", async () => {
+          const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+          expect(await communityRules.isDenied(regeneratorAddress)).to.equal(true);
+          expect(regenerator.isFullyInvalidated).to.equal(true);
+          expect(await regeneratorRules.regenerationArea()).to.equal(0);
+          expect(await regeneratorRules.verifiedArea()).to.equal(0);
+        });
+
+        it("reverts the realization with a positive score", async () => {
+          await expect(
+            realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)
+          ).to.be.revertedWith("Regenerator invalid");
+        });
+
+        it("reverts the realization with a zero score", async () => {
+          await expect(realizeInspection(1, report, 0, 0, inspectorAddress)).to.be.revertedWith("Regenerator invalid");
+        });
+
+        context("after the reverted realization", () => {
+          beforeEach(async () => {
+            await expect(realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)).to
+              .be.reverted;
+          });
+
+          it("keeps the inspection accepted", async () => {
+            const inspection = await instance.getInspection(1);
+
+            expect(inspection.status).to.equal(STATUS.accepted);
+          });
+
+          it("does not add the area of the denied regenerator to the verified area", async () => {
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+          });
+
+          it("does not mark the denied regenerator as impact regenerator", async () => {
+            const era = await regeneratorRules.poolCurrentEra();
+
+            expect(await regeneratorRules.impactRegenerators(regeneratorAddress)).to.equal(false);
+            expect(await regeneratorRules.newCertificationRegenerators(era)).to.equal(0);
+          });
+
+          it("does not count the inspection for the regenerator nor for the inspector", async () => {
+            const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+            const inspector = await inspectorRules.getInspector(inspectorAddress);
+
+            expect(regenerator.totalInspections).to.equal(0);
+            expect(inspector.totalInspections).to.equal(0);
+          });
+
+          it("does not add trees and biodiversity to the era impact", async () => {
+            const era = await regeneratorRules.poolCurrentEra();
+            const impact = await instance.impactPerEra(era);
+
+            expect(impact.trees).to.equal(0);
+            expect(impact.biodiversity).to.equal(0);
+            expect(impact.realizedInspections).to.equal(0);
+          });
+
+          it("keeps reverting after the inspection expires", async () => {
+            await advanceBlock(sintropArgs.blocksToExpireAcceptedInspection);
+
+            await expect(
+              realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)
+            ).to.be.revertedWith("Inspection Expired");
+          });
+
+          it("does not let the denied regenerator request a new inspection", async () => {
+            await advanceBlock(sintropArgs.timeBetweenInspections);
+
+            await expect(requestInspection(regeneratorAddress)).to.be.revertedWith("Only regenerators");
+          });
+
+          it("keeps the give up the inspector received when accepting the inspection", async () => {
+            const inspector = await inspectorRules.getInspector(inspectorAddress);
+
+            expect(inspector.giveUps).to.equal(1);
+          });
+
+          context("when another regenerator requests an inspection", () => {
+            beforeEach(async () => {
+              await addRegenerator("Regenerator B", regenerator2Area, regenerator2Address);
+              await requestInspection(regenerator2Address);
+              await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+            });
+
+            it("does not let the inspector accept it before the accepted inspection expires", async () => {
+              await expect(acceptInspection(2, inspectorAddress)).to.be.revertedWith("Already accepted");
+            });
+
+            it("lets the inspector accept and realize it after the accepted inspection expires", async () => {
+              await advanceBlock(sintropArgs.blocksToExpireAcceptedInspection);
+              await acceptInspection(2, inspectorAddress);
+              await realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+
+              const inspection = await instance.getInspection(2);
+
+              expect(inspection.status).to.equal(STATUS.inspected);
+              expect(await regeneratorRules.verifiedArea()).to.equal(regenerator2Area);
+            });
+          });
+        });
+      });
+
+      context("when the regenerator already had a valid inspection", () => {
+        beforeEach(async () => {
+          await addInspector("Inspector C", inspector3Address);
+
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+          await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+
+          await advanceBlock(sintropArgs.timeBetweenInspections);
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(2, inspector3Address);
+        });
+
+        it("counts the area after the first valid inspection", async () => {
+          expect(await regeneratorRules.verifiedArea()).to.equal(regeneratorArea);
+        });
+
+        context("when the regenerator is denied", () => {
+          beforeEach(async () => {
+            await denyByVotes(regeneratorAddress);
+          });
+
+          it("removes the area from the verified area", async () => {
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+          });
+
+          it("reverts the realization of the second inspection", async () => {
+            await expect(
+              realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address)
+            ).to.be.revertedWith("Regenerator invalid");
+          });
+
+          it("keeps the verified area and the inspections of the regenerator after the reverted realization", async () => {
+            await expect(realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address)).to
+              .be.reverted;
+
+            const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+            expect(regenerator.totalInspections).to.equal(1);
+          });
+
+          it("does not remove the area again when the first inspection is invalidated", async () => {
+            await advanceBlock(sintropArgs.timeBetweenInspections);
+            await instance.connect(user1Address).addInspectionValidation(1, "justification");
+            await instance.connect(user2Address).addInspectionValidation(1, "justification");
+
+            const inspection = await instance.getInspection(1);
+
+            expect(inspection.status).to.equal(STATUS.invalidated);
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+          });
+        });
+      });
+
+      context("when another regenerator has an accepted inspection", () => {
+        beforeEach(async () => {
+          await addRegenerator("Regenerator B", regenerator2Area, regenerator2Address);
+          await addInspector("Inspector C", inspector3Address);
+
+          await requestInspection(regeneratorAddress);
+          await requestInspection(regenerator2Address);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+          await acceptInspection(2, inspector3Address);
+
+          await denyByVotes(regeneratorAddress);
+        });
+
+        it("realizes the inspection of the other regenerator", async () => {
+          await realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address);
+
+          const inspection = await instance.getInspection(2);
+
+          expect(inspection.status).to.equal(STATUS.inspected);
+        });
+
+        it("counts only the area of the other regenerator", async () => {
+          await realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address);
+          await expect(
+            realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)
+          ).to.be.revertedWith("Regenerator invalid");
+
+          expect(await regeneratorRules.verifiedArea()).to.equal(regenerator2Area);
+          expect(await regeneratorRules.regenerationArea()).to.equal(regenerator2Area);
+        });
+      });
+
+      context("when the regenerator is denied after the inspection is realized", () => {
+        beforeEach(async () => {
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+          await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+        });
+
+        it("removes the area from the verified area", async () => {
+          expect(await regeneratorRules.verifiedArea()).to.equal(regeneratorArea);
+
+          await denyByVotes(regeneratorAddress);
+
+          expect(await regeneratorRules.verifiedArea()).to.equal(0);
+        });
+      });
+    });
   });
 
   describe("#addInspectionValidation", () => {
