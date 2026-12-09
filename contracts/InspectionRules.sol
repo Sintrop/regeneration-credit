@@ -284,6 +284,10 @@ contract InspectionRules is Ownable, ReentrancyGuard {
     require(inspection.status == InspectionStatus.ACCEPTED, "Accept before");
     require(inspection.inspector == msg.sender, "Not your inspection");
     require(!(block.number > inspection.acceptedAt + blocksToExpireAcceptedInspection), "Inspection Expired");
+    require(
+      communityRules.userTypeIs(CommunityTypes.UserType.REGENERATOR, inspection.regenerator),
+      "Regenerator invalid"
+    );
 
     Regenerator memory regenerator = regeneratorRules.getRegenerator(inspection.regenerator);
     uint256 maxTreesForThisArea = uint256(regenerator.totalArea) * MAX_TREES_PER_SQM;
