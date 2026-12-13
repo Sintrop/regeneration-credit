@@ -4,6 +4,9 @@
  * Deploys the protocol at the snapshot block, imports the v1 snapshot, closes the migration, reads the new deployment
  * with the same snapshot reader and compares both, contract by contract, and the replayed events log by log.
  *
+ * Fails when the comparison finds a difference that is not in the expected differences file (MIGRATION_EXPECTED,
+ * default migration/expected-differences.json).
+ *
  * Usage: MIGRATION_SNAPSHOT=<snapshot dir> npx hardhat run scripts/migration/rehearsal.js
  */
 const hre = require("hardhat");
@@ -11,7 +14,7 @@ const fs = require("fs");
 const { loadSnapshot, importSnapshot, closeMigration } = require("./import");
 const { POOL_IMPORTERS } = require("./pools");
 const { deployProtocol, configure, checkMigrationClosed } = require("./protocol");
-const { verifyDeployment, printReport } = require("./verify");
+const { verifyOrFail } = require("./verify");
 
 const { ethers } = hre;
 
@@ -40,7 +43,7 @@ async function main() {
   }
 
   const skipContracts = new Set((process.env.MIGRATION_SKIP_COMPARE || "").split(",").filter(Boolean));
-  printReport(await verifyDeployment(v1, addresses, { skipContracts }));
+  await verifyOrFail(v1, addresses, { skipContracts });
 }
 
 main().catch((error) => {

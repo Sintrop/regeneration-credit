@@ -2,10 +2,15 @@
  * Comparison of a new deployment with the v1 snapshot, shared by the rehearsal and the production script.
  */
 const hre = require("hardhat");
+const fs = require("fs");
+const path = require("path");
 const { NOT_REPLAYED } = require("./import");
 const { takeSnapshot } = require("./snapshot");
 
 const { ethers } = hre;
+
+// Expected differences between v1 and v2, see loadExpectedDifferences.
+const DEFAULT_EXPECTED = path.join(__dirname, "../../migration/expected-differences.json");
 
 // Values that legitimately differ between deployments.
 const IGNORED_SCALARS = new Set(["owner", "migrator"]);
@@ -110,19 +115,107 @@ async function verifyDeployment(v1, addresses, options = {}) {
   };
 }
 
-function printReport({ stateReport, eventsReport }) {
-  console.log("\n=== State differences ===");
+/**
+ * Loads the expected differences between v1 and v2. Paths may name a contract of the new deployment between braces,
+ * such as {SupporterRules}, replaced by its address. `v2: null` means the value is absent in v2.
+ * @param file JSON file with a `differences` array of { path, v1, v2, reason }.
+ * @param addresses Contract name => address of the new deployment.
+ */
+function loadExpectedDifferences(file, addresses) {
+  const { differences } = JSON.parse(fs.readFileSync(file, "utf8"));
+  return differences.map((item) => ({
+    ...item,
+    path: item.path.replace(/\{(\w+)\}/g, (match, name) => {
+      if (!addresses[name]) throw new Error(`${file}: unknown contract ${name} in ${item.path}`);
+      return addresses[name];
+    }),
+  }));
+}
+
+/**
+ * Splits the state report into expected and unexpected differences. A difference is expected only when its path and
+ * both values match an entry of the list. Entries of the list that do not show up are reported as missing.
+ */
+function classifyDifferences(stateReport, expected = []) {
+  const byPath = new Map(expected.map((item) => [item.path.toLowerCase(), item]));
+  const seen = new Set();
+  const matched = [];
+  const unexpected = {};
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   for (const [name, items] of Object.entries(stateReport)) {
-    console.log(`${name}: ${items.length}`);
-    for (const item of items.slice(0, 15)) {
-      console.log(`  ${item.path}\n    v1: ${JSON.stringify(item.expected)}\n    v2: ${JSON.stringify(item.actual)}`);
+    for (const item of items) {
+      const entry = byPath.get(item.path.toLowerCase());
+      if (entry && same(entry.v1, item.expected) && same(entry.v2, item.actual)) {
+        seen.add(item.path.toLowerCase());
+        matched.push(item);
+      } else {
+        (unexpected[name] ||= []).push(item);
+      }
     }
+  }
+  const missing = expected.filter((item) => !seen.has(item.path.toLowerCase()));
+  return { matched, unexpected, missing };
+}
+
+/**
+ * Prints the comparison and returns the number of problems: unexpected state differences, expected differences that
+ * did not show up and event differences. Zero means the deployment reproduces v1 as planned.
+ * @param report Result of verifyDeployment.
+ * @param options.expected Expected differences, from loadExpectedDifferences.
+ * @param options.limit Maximum items printed per contract (MIGRATION_REPORT_LIMIT). Default: all.
+ */
+function printReport({ stateReport, eventsReport }, options = {}) {
+  const limit = Number(options.limit ?? process.env.MIGRATION_REPORT_LIMIT ?? Infinity);
+  const { matched, unexpected, missing } = classifyDifferences(stateReport, options.expected);
+  const show = (value) => (value === undefined || value === null ? "absent" : JSON.stringify(value));
+
+  console.log(`\n=== Expected differences: ${matched.length} ===`);
+  console.log("\n=== Unexpected state differences ===");
+  for (const [name, items] of Object.entries(unexpected)) {
+    console.log(`${name}: ${items.length}`);
+    for (const item of items.slice(0, limit)) {
+      console.log(`  ${item.path}\n    v1: ${show(item.expected)}\n    v2: ${show(item.actual)}`);
+    }
+    if (items.length > limit) console.log(`  ... ${items.length - limit} more (MIGRATION_REPORT_LIMIT=${limit})`);
+  }
+  if (missing.length) {
+    console.log("\n=== Expected differences that did not show up ===");
+    for (const item of missing) console.log(`  ${item.path}\n    v1: ${show(item.v1)}\n    v2: ${show(item.v2)}`);
   }
   console.log("\n=== Event differences ===");
   for (const [name, item] of Object.entries(eventsReport)) {
     console.log(`${name}: v1 ${item.expected}, v2 ${item.actual}`);
   }
-  if (!Object.keys(stateReport).length && !Object.keys(eventsReport).length) console.log("No differences");
+
+  const unexpectedCount = Object.values(unexpected).reduce((total, items) => total + items.length, 0);
+  const problems = unexpectedCount + missing.length + Object.keys(eventsReport).length;
+  console.log(problems ? `\nProblems: ${problems}` : "\nNo unexpected differences");
+  return problems;
 }
 
-module.exports = { verifyDeployment, printReport, compareState, compareEvents };
+/**
+ * Verifies a deployment against v1 and fails when the report has any problem.
+ * @param v1 Snapshot loaded with loadSnapshot.
+ * @param addresses Contract name => address of the new deployment.
+ * @param options Options of verifyDeployment, plus `expectedFiles`, the expected differences files. Default:
+ * MIGRATION_EXPECTED (comma separated), else migration/expected-differences.json.
+ */
+async function verifyOrFail(v1, addresses, options = {}) {
+  const files =
+    options.expectedFiles ??
+    (process.env.MIGRATION_EXPECTED ? process.env.MIGRATION_EXPECTED.split(",").filter(Boolean) : [DEFAULT_EXPECTED]);
+  const expected = files.flatMap((file) => loadExpectedDifferences(file, addresses));
+  console.log(`Expected differences: ${files.join(", ")}`);
+  const problems = printReport(await verifyDeployment(v1, addresses, options), { expected });
+  if (problems) throw new Error(`Verification failed, problems: ${problems}`);
+}
+
+module.exports = {
+  verifyDeployment,
+  verifyOrFail,
+  printReport,
+  loadExpectedDifferences,
+  classifyDifferences,
+  compareState,
+  compareEvents,
+};

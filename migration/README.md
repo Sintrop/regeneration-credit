@@ -21,20 +21,29 @@ Actions on v1 after the snapshot block are not migrated.
    the v1 clock.
 2. `import`: the migrator (deployer) writes the snapshot state with the `migrate*` functions and replays the v1 events
    with their original topics and data (`migrateLogs`). Token balances are regular transfers.
-3. `verify`: the new deployment is read with the same snapshot reader and compared with v1.
-4. `close`: `closeMigration()` sets `migrator` to the zero address in every contract, disabling the migration
-   functions forever.
+3. `verify`: the new deployment is read with the same snapshot reader and compared with v1. The step fails on any
+   difference that is not listed in `expected-differences.json`, and on any listed difference that does not show up.
+4. `close`: runs `verify` again and, only if it passes, `closeMigration()` sets `migrator` to the zero address in every
+   contract, disabling the migration functions forever.
 5. `renounce`: the ownership of the contracts is renounced. `InvitationRules` keeps its owner, as in v1.
 
 See `scripts/migration/migrate.js`.
 
 ## Expected differences
 
+`expected-differences.json` lists each expected difference with its path and its v1 and v2 values. A path may name a
+contract of the new deployment between braces, such as `{SupporterRules}`. Summary:
+
 - `votersCount` and `votesToInvalidate`: activists are no longer counted as voters, and invalidations require at
   least 3 votes.
 - Token allowances are not migrated.
 - Regeneration index descriptions follow the new thresholds.
 - Replayed events carry the block and timestamp of the migration.
+
+## Unsupported state
+
+Loading a snapshot fails if it holds state that the importers do not migrate: denied users, penalties, inviter
+penalties, invalidation votes, invalidated works or delations. None of them exists in `snapshots/v1-3831863/`.
 
 ## Verifying a deployment
 
