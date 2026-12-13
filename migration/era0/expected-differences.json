@@ -1,0 +1,30 @@
+{
+  "description": "Differences expected in the era 0 scenario, besides migration/expected-differences.json. They depend on config.json: update them when the payout settings change.",
+  "config": "config.json",
+  "differences": [
+    {
+      "path": "RegenerationCreditImpact.scalars.areaPerToken",
+      "v1": "9600072220101040",
+      "v2": "11367375000000000",
+      "reason": "Era 0: the pools start with their full allocation, so the circulating supply and the impact per token change. Values for migration/era0/config.json."
+    },
+    {
+      "path": "RegenerationCreditImpact.scalars.biodiversityPerToken",
+      "v1": "6671775193375",
+      "v2": "7900000000000",
+      "reason": "Era 0: the pools start with their full allocation, so the circulating supply and the impact per token change. Values for migration/era0/config.json."
+    },
+    {
+      "path": "RegenerationCreditImpact.scalars.carbonPerToken",
+      "v1": "96251969431393852372",
+      "v2": "113971250000000000000",
+      "reason": "Era 0: the pools start with their full allocation, so the circulating supply and the impact per token change. Values for migration/era0/config.json."
+    },
+    {
+      "path": "RegenerationCreditImpact.scalars.treesPerToken",
+      "v1": "962519694313938",
+      "v2": "1139712500000000",
+      "reason": "Era 0: the pools start with their full allocation, so the circulating supply and the impact per token change. Values for migration/era0/config.json."
+    }
+  ]
+}

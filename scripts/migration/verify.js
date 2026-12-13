@@ -11,6 +11,7 @@ const { ethers } = hre;
 
 // Expected differences between v1 and v2, see loadExpectedDifferences.
 const DEFAULT_EXPECTED = path.join(__dirname, "../../migration/expected-differences.json");
+const ERA0_EXPECTED = path.join(__dirname, "../../migration/era0/expected-differences.json");
 
 // Values that legitimately differ between deployments.
 const IGNORED_SCALARS = new Set(["owner", "migrator"]);
@@ -200,12 +201,15 @@ function printReport({ stateReport, eventsReport }, options = {}) {
  * @param v1 Snapshot loaded with loadSnapshot.
  * @param addresses Contract name => address of the new deployment.
  * @param options Options of verifyDeployment, plus `expectedFiles`, the expected differences files. Default:
- * MIGRATION_EXPECTED (comma separated), else migration/expected-differences.json.
+ * MIGRATION_EXPECTED (comma separated), else migration/expected-differences.json, plus
+ * migration/era0/expected-differences.json in the era 0 scenario.
  */
 async function verifyOrFail(v1, addresses, options = {}) {
   const files =
     options.expectedFiles ??
-    (process.env.MIGRATION_EXPECTED ? process.env.MIGRATION_EXPECTED.split(",").filter(Boolean) : [DEFAULT_EXPECTED]);
+    (process.env.MIGRATION_EXPECTED
+      ? process.env.MIGRATION_EXPECTED.split(",").filter(Boolean)
+      : [DEFAULT_EXPECTED, ...(options.includeEra0 ? [ERA0_EXPECTED] : [])]);
   const expected = files.flatMap((file) => loadExpectedDifferences(file, addresses));
   console.log(`Expected differences: ${files.join(", ")}`);
   const problems = printReport(await verifyDeployment(v1, addresses, options), { expected });

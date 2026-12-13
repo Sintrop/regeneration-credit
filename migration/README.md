@@ -67,6 +67,9 @@ the pools, the balances of the users paid or funding the era 0, and the per-toke
 `RegenerationCreditImpact`. The `verify` step compares the deployment with the transformed snapshot, so it only
 reports the common differences.
 
+The per-token values of `RegenerationCreditImpact` in this scenario are listed in `era0/expected-differences.json`,
+loaded with `expected-differences.json` when `MIGRATION_SCENARIO=era0`. They depend on `era0/config.json`.
+
 ## Unsupported state
 
 Loading a snapshot fails if it holds state that the importers do not migrate: denied users, penalties, inviter
