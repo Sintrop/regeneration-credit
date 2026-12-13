@@ -21,7 +21,86 @@ function loadSnapshot(dir) {
   const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, `${name}.json`), "utf8"));
   const snapshot = { meta: read("meta"), events: read("events"), state: {} };
   for (const name of Object.keys(snapshot.meta.addresses)) snapshot.state[name] = read(name);
+  checkSupportedState(snapshot);
   return snapshot;
+}
+
+// Events of invalidation votes, penalties, denials and delations, emitted by the rules of each user type.
+const PUNISHMENT_EVENTS = /(Validation|Invalidated|PenaltyAdded|DeniedUserEvent|Delation)/;
+const PENALIZED_RULES = ["ContributorRules", "DeveloperRules", "ResearcherRules", "InspectorRules"];
+// Valid and total counters of each work. A valid counter below the total means a work was invalidated.
+const WORK_COUNTERS = {
+  ContributorRules: ["contributionsCount", "contributionsTotalCount"],
+  DeveloperRules: ["reportsCount", "reportsTotalCount"],
+  ResearcherRules: ["researchesCount", "researchesTotalCount"],
+  InspectionRules: ["inspectionsCount", "inspectionsTotalCount"],
+};
+
+/**
+ * Fails when the snapshot holds state that the importers do not migrate: denied users, penalties, inviter penalties,
+ * invalidation votes, invalidated works and delations. Importing such a snapshot would lose that state and break
+ * invariants of the new deployment (for example a denied user imported as active with levels that are not counted
+ * in totalActiveLevels).
+ * @param snapshot Result of loadSnapshot.
+ */
+function checkSupportedState(snapshot) {
+  const { state, events } = snapshot;
+  const found = [];
+  const entries = (name, fn) => Object.entries(state[name]?.mappings?.[fn] || {});
+
+  const denied = entries("CommunityRules", "isDenied").filter(([, value]) => value === true);
+  if (denied.length) found.push(`${denied.length} denied users`);
+  const inviterPenalties = entries("CommunityRules", "inviterPenalties").filter(([, value]) => Number(value) > 0);
+  if (inviterPenalties.length) found.push(`${inviterPenalties.length} inviters with penalties`);
+  if (Number(state.CommunityRules?.scalars?.delationsCount ?? 0) > 0) found.push("delations");
+
+  for (const name of PENALIZED_RULES) {
+    const penalized = new Set([
+      ...entries(name, "totalPenalties")
+        .filter(([, value]) => Number(value) > 0)
+        .map(([address]) => address),
+      ...entries(name, "penalties")
+        .filter(([, value]) => (Array.isArray(value) ? value.length > 0 : Boolean(value)))
+        .map(([address]) => address),
+    ]);
+    if (penalized.size) found.push(`${penalized.size} users with penalties in ${name}`);
+  }
+
+  for (const [name, [valid, total]] of Object.entries(WORK_COUNTERS)) {
+    const scalars = state[name]?.scalars || {};
+    if (Number(scalars[valid] ?? 0) !== Number(scalars[total] ?? 0)) {
+      found.push(`${name}.${valid} ${scalars[valid]} below ${total} ${scalars[total]}`);
+    }
+  }
+
+  // Works and regenerators carrying invalidation votes or an invalidation.
+  for (const [name, contractState] of Object.entries(state)) {
+    for (const [fn, mapping] of Object.entries(contractState.mappings || {})) {
+      const items = Object.values(mapping || {}).filter(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          (Number(item.validationsCount ?? 0) > 0 ||
+            Number(item.invalidatedAt ?? 0) > 0 ||
+            item.isFullyInvalidated === true)
+      );
+      if (items.length) found.push(`${items.length} ${name}.${fn} items with invalidation votes or invalidated`);
+    }
+  }
+
+  const punishmentEvents = events.filter((event) => PUNISHMENT_EVENTS.test(event.event));
+  if (punishmentEvents.length) {
+    const names = [...new Set(punishmentEvents.map((event) => `${event.contract}.${event.event}`))];
+    found.push(`${punishmentEvents.length} events of ${names.join(", ")}`);
+  }
+
+  if (found.length) {
+    throw new Error(
+      `The snapshot holds state the migration does not import, add the matching migrate* importers first:\n  - ${found.join(
+        "\n  - "
+      )}`
+    );
+  }
 }
 
 const chunk = (items, size = BATCH) => {
@@ -351,4 +430,13 @@ async function closeMigration(contracts) {
   }
 }
 
-module.exports = { loadSnapshot, importSnapshot, closeMigration, replayLogs, chunk, send, NOT_REPLAYED };
+module.exports = {
+  loadSnapshot,
+  checkSupportedState,
+  importSnapshot,
+  closeMigration,
+  replayLogs,
+  chunk,
+  send,
+  NOT_REPLAYED,
+};

@@ -6,7 +6,10 @@
  *             migrations/after_deploy.js and saves the addresses to MIGRATION_ADDRESSES.
  * - import:   imports the snapshot state and replays the v1 events.
  * - verify:   reads the new deployment with the snapshot reader and compares it with v1. Read only, can be repeated.
- * - close:    closes the migration in every contract and checks that migrator() is zero everywhere. Irreversible.
+ *             Fails on any difference that is not in the expected differences file (MIGRATION_EXPECTED, default
+ *             migration/expected-differences.json).
+ * - close:    runs verify again and, only if it passes, closes the migration in every contract and checks that
+ *             migrator() is zero everywhere. Irreversible.
  * - renounce: renounces the ownership of every contract. MIGRATION_KEEP_INVITATION_OWNER must be "true" or "false"
  *             to decide whether InvitationRules keeps its owner. Irreversible.
  *
@@ -29,7 +32,7 @@ const fs = require("fs");
 const { loadSnapshot, importSnapshot, closeMigration } = require("./import");
 const { POOL_IMPORTERS } = require("./pools");
 const { deployProtocol, configure, attachProtocol, checkMigrationClosed, renounceOwnership } = require("./protocol");
-const { verifyDeployment, printReport } = require("./verify");
+const { verifyOrFail } = require("./verify");
 const { toEra0, loadEra0Config, payoutJson } = require("./era0");
 
 const { ethers } = hre;
@@ -104,7 +107,7 @@ async function main() {
   const addresses = readAddresses(addressesFile);
   checkScenario(scenarioFile, scenarioInfo);
   if (step === "verify") {
-    printReport(await verifyDeployment(v1, addresses, { includeEra0: era0 }));
+    await verifyOrFail(v1, addresses, { includeEra0: era0 });
     return;
   }
 
@@ -112,6 +115,8 @@ async function main() {
   if (step === "import") {
     await importSnapshot(v1, contracts, { importers: era0 ? {} : POOL_IMPORTERS });
   } else if (step === "close") {
+    // The migration functions are disabled for good, so the deployment must match v1 before closing.
+    await verifyOrFail(v1, addresses, { includeEra0: era0 });
     await closeMigration(contracts);
     await checkMigrationClosed(contracts);
   } else if (step === "renounce") {
