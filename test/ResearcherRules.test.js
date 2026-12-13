@@ -1,3 +1,4 @@
+const { anyValue } = require("@nomicfoundation/hardhat-chai-matchers/withArgs");
 const { userTypes } = require("./shared/user_types");
 const { addVoterLevel } = require("./shared/voter_level");
 const { advanceBlock } = require("./shared/advance_block");
@@ -111,7 +112,7 @@ describe("ResearcherRules", () => {
     await instance.newAllowedCaller(owner);
     await regenerationCredit.addContractPool(researcherPool.target, args.totalTokens);
 
-    await communityRules.setContractCall(owner, validationRules.target);
+    await communityRules.setContractCall(owner, validationRules.target, ethers.ZeroAddress);
     await instance.setContractCall(validationRules.target);
     await researcherPool.setContractCall(instance);
 
@@ -283,6 +284,9 @@ describe("ResearcherRules", () => {
           });
 
           it("withdraw 1666666666666666666666666 tokens", async () => {
+            const [event] = await instance.queryFilter(instance.filters.ResearcherWithdrawalInitiated(resea1Address));
+            expect(event.args.era).to.equal(1);
+
             const balanceOf = await regenerationCredit.balanceOf(resea1Address);
             const expectedBalance = 1666666666666666666666666n;
 
@@ -1191,6 +1195,16 @@ describe("ResearcherRules", () => {
     });
   });
 
+  describe("ResearcherLevelIncreased", () => {
+    it("should be emitted when a research is published", async () => {
+      await addResearcher("Researcher A", resea1Address);
+
+      await expect(instance.connect(resea1Address).addResearch("title", "thesis", "fileURL"))
+        .to.emit(instance, "ResearcherLevelIncreased")
+        .withArgs(resea1Address.address, 1, anyValue);
+    });
+  });
+
   describe("#addCalculatorItem", () => {
     context("when is not a researcher", () => {
       it("should return error", async () => {
@@ -1212,6 +1226,11 @@ describe("ResearcherRules", () => {
         });
 
         it("should add researcher publishedItems", async () => {
+          const [event] = await instance.queryFilter(instance.filters.CalculatorItemAdded());
+          expect(event.args.itemId).to.equal(1);
+          expect(event.args.researcherAddress).to.equal(resea1Address.address);
+          expect(event.args.item).to.equal("item");
+
           const researcher = await instance.getResearcher(resea1Address);
           const publishedItems = await researcher.publishedItems;
 
@@ -1254,6 +1273,10 @@ describe("ResearcherRules", () => {
 
       context("when did not publish a method before", () => {
         it("add an evaluationMethod", async () => {
+          const [event] = await instance.queryFilter(instance.filters.EvaluationMethodAdded());
+          expect(event.args.methodId).to.equal(1);
+          expect(event.args.researcherAddress).to.equal(resea1Address.address);
+
           const firstEvaluationMethod = await instance.evaluationMethodsCount();
 
           expect(firstEvaluationMethod).to.equal(1);
