@@ -358,7 +358,7 @@ describe("CommunityRules", function () {
           signers = await ethers.getSigners();
           instance = await communityRulesDeployed({ ...communityRulesParams, activistProportionality: 10 });
           await instance.newAllowedCaller(owner);
-          await communityRules.setContractCall(owner, owner);
+          await communityRules.setContractCall(owner, owner, ethers.ZeroAddress);
 
           await addUsers(1, 40, userTypes.Regenerator);
           await addUsers(40, 47, userTypes.Activist);

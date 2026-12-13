@@ -241,7 +241,7 @@ describe("ActivistRules", () => {
         beforeEach(async () => {
           await addActivist("Activist A", activ1Address);
 
-          await communityRules.setContractCall(activ1Address, owner);
+          await communityRules.setContractCall(activ1Address, owner, ethers.ZeroAddress);
           await addInvitation(activ1Address, regenerator1Address, userTypes.Regenerator, activ1Address);
           await addInvitation(activ1Address, inspector1Address, userTypes.Inspector, activ1Address);
 
