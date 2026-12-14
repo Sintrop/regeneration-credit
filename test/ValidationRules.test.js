@@ -643,6 +643,7 @@ describe("ValidationRules", () => {
               await communityRules.setToDenied(user1Address);
 
               await instance.connect(user2Address).addUserValidation(regenerator1Address, "my justification");
+              await instance.connect(user3Address).addUserValidation(regenerator1Address, "my justification");
             });
 
             it("should deny the user", async () => {
@@ -747,7 +748,7 @@ describe("ValidationRules", () => {
 
               it("should not grant a point to who did not vote", async () => {
                 await expect(
-                  instance.connect(user3Address).claimValidationPoint(regenerator1Address, 1)
+                  instance.connect(user4Address).claimValidationPoint(regenerator1Address, 1)
                 ).to.be.revertedWith("No vote");
               });
             });

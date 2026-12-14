@@ -1254,14 +1254,17 @@ describe("InspectionRules", () => {
       const denyByVotes = async (userAddress) => {
         await validationRules.connect(user1Address).addUserValidation(userAddress, "justification");
         await validationRules.connect(user2Address).addUserValidation(userAddress, "justification");
+        await validationRules.connect(user3Address).addUserValidation(userAddress, "justification");
       };
 
       beforeEach(async () => {
-        await communityRules.setContractCall(owner, validationRules.target);
+        await communityRules.setContractCall(owner, validationRules.target, ethers.ZeroAddress);
         await addInvitation(owner, user1Address, userTypes.Developer, owner);
         await addInvitation(owner, user2Address, userTypes.Developer, owner);
+        await addInvitation(owner, user3Address, userTypes.Developer, owner);
         await addDeveloper("User 1", user1Address);
         await addDeveloper("User 2", user2Address);
+        await addDeveloper("User 3", user3Address);
       });
 
       context("when it is the first inspection of the regenerator", () => {
@@ -1425,6 +1428,7 @@ describe("InspectionRules", () => {
             await advanceBlock(sintropArgs.timeBetweenInspections);
             await instance.connect(user1Address).addInspectionValidation(1, "justification");
             await instance.connect(user2Address).addInspectionValidation(1, "justification");
+            await instance.connect(user3Address).addInspectionValidation(1, "justification");
 
             const inspection = await instance.getInspection(1);
 
