@@ -1,4 +1,6 @@
+const { anyValue } = require("@nomicfoundation/hardhat-chai-matchers/withArgs");
 const { userTypes } = require("./shared/user_types");
+const { addVoterLevel } = require("./shared/voter_level");
 const { advanceBlock } = require("./shared/advance_block");
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
@@ -29,16 +31,27 @@ describe("ResearcherRules", () => {
     await instance.connect(from).addResearcher(name, "photoURL");
   };
 
+  // A researcher that votes needs one valid research. It gets a level without publishing, so the ids and
+  // counters of the researches under test do not change.
+  const addVoterResearcher = async (name, from) => {
+    await addResearcher(name, from);
+    await addVoterLevel(instance, "getResearcher", from.address ?? from);
+  };
+
   const addInvitation = async (inviter, invited, userType, from) => {
     await communityRules.connect(from).addInvitation(inviter, invited, userType);
   };
 
   const addDeveloper = async (name, from) => {
     await developerRules.connect(from).addDeveloper(name, "photoURL");
+    // A voter needs at least one valid work.
+    await developerRules.connect(from).addReport("description", "report");
   };
 
   const addContributor = async (name, from) => {
     await contributorRules.connect(from).addContributor(name, "photoURL");
+    // A voter needs at least one valid work.
+    await contributorRules.connect(from).addContribution("description", "report");
   };
 
   const addActivist = async (name, from) => {
@@ -71,6 +84,12 @@ describe("ResearcherRules", () => {
 
     const validatorRulesDeployed = await voteRulesDeployed();
 
+    // Voters of the other types publish a work when they register.
+    await validatorRulesDeployed.developerPool.newAllowedCaller(validatorRulesDeployed.developerRules.target);
+    await validatorRulesDeployed.developerPool.setContractCall(validatorRulesDeployed.developerRules.target);
+    await validatorRulesDeployed.contributorPool.newAllowedCaller(validatorRulesDeployed.contributorRules.target);
+    await validatorRulesDeployed.contributorPool.setContractCall(validatorRulesDeployed.contributorRules.target);
+
     regenerationCredit = validatorRulesDeployed.regenerationCredit;
     communityRules = validatorRulesDeployed.communityRules;
     validationRules = validatorRulesDeployed.validationRules;
@@ -93,7 +112,7 @@ describe("ResearcherRules", () => {
     await instance.newAllowedCaller(owner);
     await regenerationCredit.addContractPool(researcherPool.target, args.totalTokens);
 
-    await communityRules.setContractCall(owner, validationRules.target);
+    await communityRules.setContractCall(owner, validationRules.target, ethers.ZeroAddress);
     await instance.setContractCall(validationRules.target);
     await researcherPool.setContractCall(instance);
 
@@ -186,6 +205,26 @@ describe("ResearcherRules", () => {
     });
   });
 
+  describe("#canSendInvite", () => {
+    beforeEach(async () => {
+      await addResearcher("Researcher A", resea1Address);
+    });
+
+    context("without a valid research", () => {
+      it("returns false", async () => {
+        expect(await instance.canSendInvite(resea1Address)).to.eq(false);
+      });
+    });
+
+    context("with a valid research", () => {
+      it("returns true", async () => {
+        await addResearch(resea1Address);
+
+        expect(await instance.canSendInvite(resea1Address)).to.eq(true);
+      });
+    });
+  });
+
   describe("#getResearcher", () => {
     beforeEach(async () => {
       await addResearcher("Researcher A", resea1Address);
@@ -245,6 +284,9 @@ describe("ResearcherRules", () => {
           });
 
           it("withdraw 1666666666666666666666666 tokens", async () => {
+            const [event] = await instance.queryFilter(instance.filters.ResearcherWithdrawalInitiated(resea1Address));
+            expect(event.args.era).to.equal(1);
+
             const balanceOf = await regenerationCredit.balanceOf(resea1Address);
             const expectedBalance = 1666666666666666666666666n;
 
@@ -415,9 +457,12 @@ describe("ResearcherRules", () => {
         await addDeveloper("User A", user1Address);
         await addDeveloper("User B", user2Address);
         await addDeveloper("User C", user3Address);
+        await addInvitation(owner, user4Address, userTypes.Developer, owner);
+        await addDeveloper("User D", user4Address);
 
         await instance.connect(user1Address).addResearchValidation(1, "justification");
         await instance.connect(user2Address).addResearchValidation(1, "justification");
+        await instance.connect(user4Address).addResearchValidation(1, "justification");
       });
 
       it("should revert because the research is no longer valid", async () => {
@@ -434,7 +479,7 @@ describe("ResearcherRules", () => {
         await addInvitation(owner, user3Address, userTypes.Researcher, owner);
         await addInvitation(owner, user4Address, userTypes.Researcher, owner);
 
-        await addResearcher("User A", user1Address);
+        await addVoterResearcher("User A", user1Address);
         await addResearcher("Researcher A", resea1Address);
       });
 
@@ -443,12 +488,13 @@ describe("ResearcherRules", () => {
           beforeEach(async () => {
             await addResearch(resea1Address);
 
-            await addResearcher("User B", user2Address);
-            await addResearcher("User C", user3Address);
-            await addResearcher("User D", user4Address);
+            await addVoterResearcher("User B", user2Address);
+            await addVoterResearcher("User C", user3Address);
+            await addVoterResearcher("User D", user4Address);
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
             await instance.connect(user2Address).addResearchValidation(1, "justification");
+            await instance.connect(resea1Address).addResearchValidation(1, "justification");
           });
 
           it("set valid field to false", async () => {
@@ -500,9 +546,9 @@ describe("ResearcherRules", () => {
           beforeEach(async () => {
             await addResearch(resea1Address);
 
-            await addResearcher("User B", user2Address);
-            await addResearcher("User C", user3Address);
-            await addResearcher("User D", user4Address);
+            await addVoterResearcher("User B", user2Address);
+            await addVoterResearcher("User C", user3Address);
+            await addVoterResearcher("User D", user4Address);
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
           });
@@ -537,18 +583,20 @@ describe("ResearcherRules", () => {
 
       context("when researcher reach max maxPenalties", () => {
         beforeEach(async () => {
-          await addResearcher("User B", user2Address);
-          await addResearcher("User C", user3Address);
+          await addVoterResearcher("User B", user2Address);
+          await addVoterResearcher("User C", user3Address);
 
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(1, "justification");
           await instance.connect(user2Address).addResearchValidation(1, "justification");
+          await instance.connect(resea1Address).addResearchValidation(1, "justification");
 
           await advanceBlock(args.blocksPerEra);
 
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(2, "justification");
           await instance.connect(user3Address).addResearchValidation(2, "justification");
+          await instance.connect(resea1Address).addResearchValidation(2, "justification");
 
           await advanceBlock(args.blocksPerEra);
 
@@ -560,6 +608,7 @@ describe("ResearcherRules", () => {
           await addResearch(user2Address);
           await instance.connect(user1Address).addResearchValidation(3, "justification");
           await instance.connect(user2Address).addResearchValidation(3, "justification");
+          await instance.connect(resea1Address).addResearchValidation(3, "justification");
         });
 
         it("user type must be DENIED", async () => {
@@ -578,6 +627,27 @@ describe("ResearcherRules", () => {
           const totalActiveLevels = await instance.totalActiveLevels();
 
           expect(totalActiveLevels).to.equal(1);
+        });
+
+        context("when another valid research of the denied researcher is invalidated", () => {
+          beforeEach(async () => {
+            await advanceBlock(10);
+            await instance.connect(user3Address).addResearchValidation(4, "justification");
+            await instance.connect(user2Address).addResearchValidation(4, "justification");
+            await instance.connect(user1Address).addResearchValidation(4, "justification");
+          });
+
+          it("should not remove levels from totalActiveLevels again", async () => {
+            const totalActiveLevels = await instance.totalActiveLevels();
+
+            expect(totalActiveLevels).to.equal(1);
+          });
+
+          it("should remove the invalidated research level from researcher", async () => {
+            const researcher = await instance.getResearcher(resea1Address);
+
+            expect(researcher.pool.level).to.eq(0);
+          });
         });
       });
 
@@ -598,13 +668,14 @@ describe("ResearcherRules", () => {
 
         context("when contribution is invalidated", () => {
           beforeEach(async () => {
-            await addResearcher("User B", user2Address);
-            await addResearcher("User C", user3Address);
+            await addVoterResearcher("User B", user2Address);
+            await addVoterResearcher("User C", user3Address);
 
             await addResearch(resea1Address);
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
             await instance.connect(user2Address).addResearchValidation(1, "justification");
+            await instance.connect(resea1Address).addResearchValidation(1, "justification");
           });
 
           it("should return error message", async () => {
@@ -616,8 +687,8 @@ describe("ResearcherRules", () => {
 
         context("wwhen do not wait waitedTimeBetweenVotes", () => {
           beforeEach(async () => {
-            await addResearcher("User B", user2Address);
-            await addResearcher("User C", user3Address);
+            await addVoterResearcher("User B", user2Address);
+            await addVoterResearcher("User C", user3Address);
 
             await addResearch(resea1Address);
 
@@ -633,8 +704,8 @@ describe("ResearcherRules", () => {
 
         context("wwhen wait waitedTimeBetweenVotes", () => {
           beforeEach(async () => {
-            await addResearcher("User B", user2Address);
-            await addResearcher("User C", user3Address);
+            await addVoterResearcher("User B", user2Address);
+            await addVoterResearcher("User C", user3Address);
 
             await addResearch(resea1Address);
             await addResearch(user3Address);
@@ -682,6 +753,7 @@ describe("ResearcherRules", () => {
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
             await instance.connect(user2Address).addResearchValidation(1, "justification");
+            await instance.connect(user3Address).addResearchValidation(1, "justification");
           });
 
           it("set valid field to false", async () => {
@@ -716,9 +788,35 @@ describe("ResearcherRules", () => {
             expect(eraLevels).to.eq(0);
           });
 
-          it("should grant a validation point to the voter", async () => {
-            const userPoints = await validationRules.validationPoints(user1Address);
-            expect(userPoints).to.equal(1);
+          it("should not grant a validation point before the claim", async () => {
+            expect(await validationRules.validationPoints(user1Address)).to.equal(0);
+          });
+
+          it("should grant a validation point when the voter claims it", async () => {
+            await instance.connect(user1Address).claimValidationPoint(1);
+
+            expect(await validationRules.validationPoints(user1Address)).to.equal(1);
+            expect(await instance.validationPointClaimed(1, user1Address)).to.equal(true);
+          });
+
+          it("should grant one point to each voter that claims it", async () => {
+            await instance.connect(user1Address).claimValidationPoint(1);
+            await instance.connect(user2Address).claimValidationPoint(1);
+
+            expect(await validationRules.validationPoints(user1Address)).to.equal(1);
+            expect(await validationRules.validationPoints(user2Address)).to.equal(1);
+          });
+
+          it("should not grant the same point twice", async () => {
+            await instance.connect(user1Address).claimValidationPoint(1);
+
+            await expect(instance.connect(user1Address).claimValidationPoint(1)).to.be.revertedWith(
+              "Point already claimed"
+            );
+          });
+
+          it("should not grant a point to who did not vote", async () => {
+            await expect(instance.connect(owner).claimValidationPoint(1)).to.be.revertedWith("No vote");
           });
 
           it("must decrement researchesCount in one", async () => {
@@ -783,12 +881,14 @@ describe("ResearcherRules", () => {
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(1, "justification");
           await instance.connect(user2Address).addResearchValidation(1, "justification");
+          await instance.connect(user3Address).addResearchValidation(1, "justification");
 
           await advanceBlock(args.blocksPerEra);
 
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(2, "justification");
           await instance.connect(user3Address).addResearchValidation(2, "justification");
+          await instance.connect(user2Address).addResearchValidation(2, "justification");
 
           await advanceBlock(args.blocksPerEra);
 
@@ -799,6 +899,7 @@ describe("ResearcherRules", () => {
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(3, "justification");
           await instance.connect(user2Address).addResearchValidation(3, "justification");
+          await instance.connect(user3Address).addResearchValidation(3, "justification");
         });
 
         it("user type must be DENIED", async () => {
@@ -847,11 +948,13 @@ describe("ResearcherRules", () => {
           beforeEach(async () => {
             await addDeveloper("User B", user2Address);
             await addDeveloper("User C", user3Address);
+            await addDeveloper("User D", user4Address);
 
             await addResearch(resea1Address);
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
             await instance.connect(user2Address).addResearchValidation(1, "justification");
+            await instance.connect(user4Address).addResearchValidation(1, "justification");
           });
 
           it("should return error message", async () => {
@@ -893,6 +996,7 @@ describe("ResearcherRules", () => {
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
             await instance.connect(user2Address).addResearchValidation(1, "justification");
+            await instance.connect(user3Address).addResearchValidation(1, "justification");
           });
 
           it("set valid field to false", async () => {
@@ -981,12 +1085,14 @@ describe("ResearcherRules", () => {
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(1, "justification");
           await instance.connect(user2Address).addResearchValidation(1, "justification");
+          await instance.connect(user3Address).addResearchValidation(1, "justification");
 
           await advanceBlock(args.blocksPerEra);
 
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(2, "justification");
           await instance.connect(user3Address).addResearchValidation(2, "justification");
+          await instance.connect(user2Address).addResearchValidation(2, "justification");
 
           await advanceBlock(args.blocksPerEra);
 
@@ -997,6 +1103,7 @@ describe("ResearcherRules", () => {
           await addResearch(resea1Address);
           await instance.connect(user1Address).addResearchValidation(3, "justification");
           await instance.connect(user2Address).addResearchValidation(3, "justification");
+          await instance.connect(user3Address).addResearchValidation(3, "justification");
         });
 
         it("user type must be DENIED", async () => {
@@ -1031,11 +1138,13 @@ describe("ResearcherRules", () => {
           beforeEach(async () => {
             await addContributor("User B", user2Address);
             await addContributor("User C", user3Address);
+            await addContributor("User D", user4Address);
 
             await addResearch(resea1Address);
 
             await instance.connect(user1Address).addResearchValidation(1, "justification");
             await instance.connect(user2Address).addResearchValidation(1, "justification");
+            await instance.connect(user4Address).addResearchValidation(1, "justification");
           });
 
           it("should return error message", async () => {
@@ -1112,6 +1221,16 @@ describe("ResearcherRules", () => {
     });
   });
 
+  describe("ResearcherLevelIncreased", () => {
+    it("should be emitted when a research is published", async () => {
+      await addResearcher("Researcher A", resea1Address);
+
+      await expect(instance.connect(resea1Address).addResearch("title", "thesis", "fileURL"))
+        .to.emit(instance, "ResearcherLevelIncreased")
+        .withArgs(resea1Address.address, 1, anyValue);
+    });
+  });
+
   describe("#addCalculatorItem", () => {
     context("when is not a researcher", () => {
       it("should return error", async () => {
@@ -1133,6 +1252,11 @@ describe("ResearcherRules", () => {
         });
 
         it("should add researcher publishedItems", async () => {
+          const [event] = await instance.queryFilter(instance.filters.CalculatorItemAdded());
+          expect(event.args.itemId).to.equal(1);
+          expect(event.args.researcherAddress).to.equal(resea1Address.address);
+          expect(event.args.item).to.equal("item");
+
           const researcher = await instance.getResearcher(resea1Address);
           const publishedItems = await researcher.publishedItems;
 
@@ -1175,6 +1299,10 @@ describe("ResearcherRules", () => {
 
       context("when did not publish a method before", () => {
         it("add an evaluationMethod", async () => {
+          const [event] = await instance.queryFilter(instance.filters.EvaluationMethodAdded());
+          expect(event.args.methodId).to.equal(1);
+          expect(event.args.researcherAddress).to.equal(resea1Address.address);
+
           const firstEvaluationMethod = await instance.evaluationMethodsCount();
 
           expect(firstEvaluationMethod).to.equal(1);

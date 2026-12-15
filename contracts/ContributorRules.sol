@@ -109,6 +109,9 @@ contract ContributorRules is Callable, Invitable, ReentrancyGuard {
   /// @notice Tracks which validator has voted on which contribution to prevent duplicate votes.
   mapping(uint64 => mapping(address => bool)) private hasVotedOnContribution;
 
+  /// @notice Tracks validation points already claimed. Mapping: contribution id => voter => claimed.
+  mapping(uint64 => mapping(address => bool)) public validationPointClaimed;
+
   // --- Constructor ---
 
   /**
@@ -312,9 +315,22 @@ contract ContributorRules is Callable, Invitable, ReentrancyGuard {
       }
     }
     validationRules.updateValidatorLastVoteBlock(msg.sender);
-    validationRules.addValidationPoint(msg.sender);
 
     emit ContributionValidation(msg.sender, contribution.id, justification);
+  }
+
+  /**
+   * @notice Grants one validation point to a voter whose vote helped invalidate a contribution.
+   * @dev Points are claimed after the invalidation, so only votes on invalidated contributions are rewarded.
+   * @param id The invalidated contribution id.
+   */
+  function claimValidationPoint(uint64 id) external nonReentrant {
+    require(hasVotedOnContribution[id][msg.sender], "No vote");
+    require(contributionPenalized[id], "Contribution not invalidated");
+    require(!validationPointClaimed[id][msg.sender], "Point already claimed");
+
+    validationPointClaimed[id][msg.sender] = true;
+    validationRules.addValidationPoint(msg.sender);
   }
 
   /**
@@ -429,7 +445,8 @@ contract ContributorRules is Callable, Invitable, ReentrancyGuard {
     contribution.invalidatedAt = block.number;
     contributions[contribution.id] = contribution;
     contributors[contribution.user].pool.level -= RESOURCE_LEVEL;
-    totalActiveLevels--;
+    // Denied users' levels were already removed from totalActiveLevels.
+    if (!communityRules.isDenied(contribution.user)) totalActiveLevels--;
 
     contributorPool.removePoolLevels(contribution.user, false);
   }
@@ -475,8 +492,8 @@ contract ContributorRules is Callable, Invitable, ReentrancyGuard {
   function canSendInvite(address addr) public view returns (bool) {
     Contributor memory contributor = contributors[addr];
 
-    // Return false if the address is not a registered contributor (id is 0).
-    if (contributor.id <= 0) return false;
+    // Return false if the address is not a registered contributor (id is 0) or has no valid contribution.
+    if (contributor.id <= 0 || contributor.pool.level == 0) return false;
 
     // Calls the inherited `canInvite` function from `Invitable` to calculate eligibility.
     // This depends on total contributions count, total contributor count, and the contributor's pool level.
