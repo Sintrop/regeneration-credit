@@ -1,0 +1,84 @@
+{
+  "description": "Differences between the v1 snapshot and the v2 deployment that are expected. scripts/migration/verify.js fails on any other difference and on any of these that does not show up.",
+  "snapshot": "snapshots/v1-3831863",
+  "differences": [
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x782bd7AEC7d0BF9dE8563A073d24Bf8E0010D74D:{SupporterRules}",
+      "v1": "234000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x10584a75402fBbB9D2b9239078f8C94fFDed5E1e:{SupporterRules}",
+      "v1": "9000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xc07f7bacB76A2de1ab9254E0325780AD4EEAe3D1:{SupporterRules}",
+      "v1": "98000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x2E14e148e5AE3b2670aD9186565B7a01e9910595:{SupporterRules}",
+      "v1": "9000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xc38eF1d3b5915c22CFe9Ec3FC11F953EE4751768:{SupporterRules}",
+      "v1": "95000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x747A3AD2c10EF53dDFc12BB4c32FD9AD038c7a7B:{SupporterRules}",
+      "v1": "90000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x47C451020636999B2037c5bDe6A05C159c03BdF2:{SupporterRules}",
+      "v1": "45000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x02495CE077A2BE5678463B796a3d9989Ab618db0:{SupporterRules}",
+      "v1": "2000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x6bF341EE6e6B2a750c75f852Da0d0e244fD83836:{SupporterRules}",
+      "v1": "90000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x996dAE2024cF7Ff33bA21444d492CBa10458144C:{SupporterRules}",
+      "v1": "95000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xdBd61d731Cf4DB3AEA5993Af0Ae25f5f19Ed8aDB:{SupporterRules}",
+      "v1": "33640000000000012582912",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x179420A07A1fa993c393778aB9F8c500dA46D4E8:{SupporterRules}",
+      "v1": "3000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xCE1622e8B8C4f190738AAecA91cDFb2E0A312778:{SupporterRules}",
+      "v1": "9000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    }
+  ]
+}
