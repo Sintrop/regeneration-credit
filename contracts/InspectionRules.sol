@@ -116,6 +116,9 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
   /// @notice Tracks which validator has voted on which inspection to prevent duplicate votes.
   mapping(address => mapping(uint256 => bool)) private validatorInspectionsValidations;
 
+  /// @notice Tracks validation points already claimed. Mapping: inspection id => voter => claimed.
+  mapping(uint64 => mapping(address => bool)) public validationPointClaimed;
+
   /// @notice Tracks the impact generated within each specific era.
   mapping(uint256 => EraImpact) public impactPerEra;
 
@@ -177,7 +180,7 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
    *
    * Requirements:
    * - The caller (`msg.sender`) must be a registered `REGENERATOR`.
-   * - The regenerator must not have a `_pendingInspection` already open.
+   * - The regenerator must not have a `_pendingInspection` already open or accepted and not yet realized.
    * - The regenerator must adhere to the `timeBetweenInspections` delay if `allowedInitialRequests` are used up.
    * - The regenerator must have completed less than 6 total inspections.
    */
@@ -211,7 +214,7 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
    *
    * Requirements:
    * - The caller (`msg.sender`) must be a registered `INSPECTOR`.
-   * - The inspector must have less than `MAX_GIVEUPS` (from InspectorRules).
+   * - The inspector must have at most `MAX_GIVEUPS` give-ups (from InspectorRules).
    * - The `inspectionId` must correspond to an existing inspection.
    * - The inspector must not already have an inspection `ACCEPTED` that is not yet `INSPECTED` or `INVALIDATED` or `EXPIRED`.
    * - The inspector must not have previously inspected this specific regenerator.
@@ -225,7 +228,7 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
    */
   function acceptInspection(uint64 inspectionId) external nonReentrant {
     require(communityRules.userTypeIs(CommunityTypes.UserType.INSPECTOR, msg.sender), "Only inspectors");
-    require(inspectorRules.isInspectorValid(msg.sender), "Only 3 giveUps allowed");
+    require(inspectorRules.isInspectorValid(msg.sender), "Maximum giveUps");
 
     Inspection storage inspection = inspections[inspectionId];
 
@@ -249,7 +252,6 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
     inspection.acceptedAt = block.number;
     inspection.inspector = msg.sender;
 
-    regeneratorRules.afterAcceptInspection(inspection.regenerator);
     inspectorRules.afterAcceptInspection(msg.sender, inspectionId);
 
     emit InspectionAccepted(inspectionId, msg.sender, block.number);
@@ -286,6 +288,10 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
     require(inspection.status == InspectionStatus.ACCEPTED, "Accept before");
     require(inspection.inspector == msg.sender, "Not your inspection");
     require(!(block.number > inspection.acceptedAt + blocksToExpireAcceptedInspection), "Inspection Expired");
+    require(
+      communityRules.userTypeIs(CommunityTypes.UserType.REGENERATOR, inspection.regenerator),
+      "Regenerator invalid"
+    );
 
     Regenerator memory regenerator = regeneratorRules.getRegenerator(inspection.regenerator);
     uint256 maxTreesForThisArea = uint256(regenerator.totalArea) * MAX_TREES_PER_SQM;
@@ -372,9 +378,22 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
     }
 
     validationRules.updateValidatorLastVoteBlock(msg.sender);
-    validationRules.addValidationPoint(msg.sender);
 
     emit InspectionValidation(msg.sender, inspection.id, justification);
+  }
+
+  /**
+   * @notice Grants one validation point to a voter whose vote helped invalidate a inspection.
+   * @dev Points are claimed after the invalidation, so only votes on invalidated inspections are rewarded.
+   * @param id The invalidated inspection id.
+   */
+  function claimValidationPoint(uint64 id) external nonReentrant {
+    require(validatorInspectionsValidations[msg.sender][id], "No vote");
+    require(inspectionPenalized[id], "Inspection not invalidated");
+    require(!validationPointClaimed[id][msg.sender], "Point already claimed");
+
+    validationPointClaimed[id][msg.sender] = true;
+    validationRules.addValidationPoint(msg.sender);
   }
 
   // --- Private functions ---
@@ -459,28 +478,33 @@ contract InspectionRules is Ownable, ReentrancyGuard, Migratable {
 
   /**
    * @dev Private function to execute the invalidation process for an inspection.
-   * Updates global impact counters, decreases `inspectionsCount` and `realizedInspectionsCount`,
-   * marks the inspection as `INVALIDATED`, and records the invalidation time.
-   * It also adds penalties to the involved regenerator and inspector.
+   * Decreases `inspectionsCount`, marks the inspection as `INVALIDATED`, and records the invalidation time.
+   * For a positive score inspection, it also reverts the era impact, the regenerator and inspector inspections,
+   * the regenerator score and the inspector pool level.
+   * A zero score inspection recorded no impact, inspections or levels, so only its status is updated.
+   * The inspector penalty is applied by `addInspectionValidation` in both cases.
    * @param inspection A reference to the `Inspection` struct being invalidated.
    */
   function _invalidateInspection(Inspection storage inspection) private {
-    // Decrement era impact metrics.
-    impactPerEra[inspection.inspectedAtEra].trees -= inspection.treesResult;
-    impactPerEra[inspection.inspectedAtEra].biodiversity -= inspection.biodiversityResult;
-    impactPerEra[inspection.inspectedAtEra].realizedInspections--;
-
     inspectionsCount--; // Decrement valid inspections count
 
     // Update inspection status
     inspection.status = InspectionStatus.INVALIDATED;
     inspection.invalidatedAt = block.number;
 
-    regeneratorRules.decrementInspections(inspection.regenerator);
-    regeneratorRules.removeInspectionLevels(inspection.regenerator, inspection.regenerationScore);
+    // Only revert the effects recorded by inspections with a positive score.
+    if (inspection.regenerationScore > 0) {
+      // Decrement era impact metrics.
+      impactPerEra[inspection.inspectedAtEra].trees -= inspection.treesResult;
+      impactPerEra[inspection.inspectedAtEra].biodiversity -= inspection.biodiversityResult;
+      impactPerEra[inspection.inspectedAtEra].realizedInspections--;
 
-    inspectorRules.decrementInspections(inspection.inspector);
-    inspectorRules.removePoolLevels(inspection.inspector, false);
+      regeneratorRules.decrementInspections(inspection.regenerator);
+      regeneratorRules.removeInspectionLevels(inspection.regenerator, inspection.regenerationScore);
+
+      inspectorRules.decrementInspections(inspection.inspector);
+      inspectorRules.removePoolLevels(inspection.inspector, false);
+    }
 
     emit InspectionInvalidated(inspection.id, inspection.inspector, inspection.regenerator, block.number);
   }

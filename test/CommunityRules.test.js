@@ -42,7 +42,7 @@ describe("CommunityRules", function () {
     instance = await communityRulesDeployed(communityRulesParams);
 
     await instance.newAllowedCaller(owner);
-    await communityRules.setContractCall(owner, owner);
+    await communityRules.setContractCall(owner, owner, ethers.ZeroAddress);
   });
 
   describe("#addUser", () => {
@@ -217,7 +217,10 @@ describe("CommunityRules", function () {
       });
 
       context("with proportionality invalid", () => {
+        let user8Address;
+
         beforeEach(async () => {
+          user8Address = (await ethers.getSigners())[8];
           await addInvitation(owner, user1Address, userTypes.Regenerator, owner);
           await addUser(user1Address, userTypes.Regenerator, owner);
         });
@@ -251,16 +254,18 @@ describe("CommunityRules", function () {
             await addInvitation(owner, user4Address, userTypes.Activist, owner);
             await addInvitation(owner, user5Address, userTypes.Activist, owner);
             await addInvitation(owner, user6Address, userTypes.Activist, owner);
+            await addInvitation(owner, user7Address, userTypes.Activist, owner);
 
             await addUser(user2Address, userTypes.Activist, owner);
             await addUser(user3Address, userTypes.Activist, owner);
             await addUser(user4Address, userTypes.Activist, owner);
             await addUser(user5Address, userTypes.Activist, owner);
             await addUser(user6Address, userTypes.Activist, owner);
+            await addUser(user7Address, userTypes.Activist, owner);
           });
 
           it("should return error message", async () => {
-            await expect(addUser(user7Address, userTypes.Activist, owner)).to.be.revertedWith(
+            await expect(addUser(user8Address, userTypes.Activist, owner)).to.be.revertedWith(
               "Proportionality invalid"
             );
           });
@@ -273,16 +278,18 @@ describe("CommunityRules", function () {
             await addInvitation(owner, user4Address, userTypes.Researcher, owner);
             await addInvitation(owner, user5Address, userTypes.Researcher, owner);
             await addInvitation(owner, user6Address, userTypes.Researcher, owner);
+            await addInvitation(owner, user7Address, userTypes.Researcher, owner);
 
             await addUser(user2Address, userTypes.Researcher, owner);
             await addUser(user3Address, userTypes.Researcher, owner);
             await addUser(user4Address, userTypes.Researcher, owner);
             await addUser(user5Address, userTypes.Researcher, owner);
             await addUser(user6Address, userTypes.Researcher, owner);
+            await addUser(user7Address, userTypes.Researcher, owner);
           });
 
           it("should return error message", async () => {
-            await expect(addUser(user7Address, userTypes.Researcher, owner)).to.be.revertedWith(
+            await expect(addUser(user8Address, userTypes.Researcher, owner)).to.be.revertedWith(
               "Proportionality invalid"
             );
           });
@@ -295,16 +302,18 @@ describe("CommunityRules", function () {
             await addInvitation(owner, user4Address, userTypes.Developer, owner);
             await addInvitation(owner, user5Address, userTypes.Developer, owner);
             await addInvitation(owner, user6Address, userTypes.Developer, owner);
+            await addInvitation(owner, user7Address, userTypes.Developer, owner);
 
             await addUser(user2Address, userTypes.Developer, owner);
             await addUser(user3Address, userTypes.Developer, owner);
             await addUser(user4Address, userTypes.Developer, owner);
             await addUser(user5Address, userTypes.Developer, owner);
             await addUser(user6Address, userTypes.Developer, owner);
+            await addUser(user7Address, userTypes.Developer, owner);
           });
 
           it("should return error message", async () => {
-            await expect(addUser(user7Address, userTypes.Developer, owner)).to.be.revertedWith(
+            await expect(addUser(user8Address, userTypes.Developer, owner)).to.be.revertedWith(
               "Proportionality invalid"
             );
           });
@@ -317,19 +326,65 @@ describe("CommunityRules", function () {
             await addInvitation(owner, user4Address, userTypes.Contributor, owner);
             await addInvitation(owner, user5Address, userTypes.Contributor, owner);
             await addInvitation(owner, user6Address, userTypes.Contributor, owner);
+            await addInvitation(owner, user7Address, userTypes.Contributor, owner);
 
             await addUser(user2Address, userTypes.Contributor, owner);
             await addUser(user3Address, userTypes.Contributor, owner);
             await addUser(user4Address, userTypes.Contributor, owner);
             await addUser(user5Address, userTypes.Contributor, owner);
             await addUser(user6Address, userTypes.Contributor, owner);
+            await addUser(user7Address, userTypes.Contributor, owner);
           });
 
           it("should return error message", async () => {
-            await expect(addUser(user7Address, userTypes.Contributor, owner)).to.be.revertedWith(
+            await expect(addUser(user8Address, userTypes.Contributor, owner)).to.be.revertedWith(
               "Proportionality invalid"
             );
           });
+        });
+      });
+
+      context("with vacancies above the minimum quantity", () => {
+        let signers;
+
+        const addUsers = async (from, to, userType) => {
+          for (let i = from; i < to; i++) {
+            await addInvitation(owner, signers[i], userType, owner);
+            await addUser(signers[i], userType, owner);
+          }
+        };
+
+        beforeEach(async () => {
+          signers = await ethers.getSigners();
+          instance = await communityRulesDeployed({ ...communityRulesParams, activistProportionality: 10 });
+          await instance.newAllowedCaller(owner);
+          await communityRules.setContractCall(owner, owner, ethers.ZeroAddress);
+
+          await addUsers(1, 40, userTypes.Regenerator);
+          await addUsers(40, 47, userTypes.Activist);
+        });
+
+        it("should allow the minimum quantity plus one vacancy for every proportionality regenerators", async () => {
+          await addInvitation(owner, signers[47], userTypes.Activist, owner);
+          await addUser(signers[47], userTypes.Activist, owner);
+
+          expect(await instance.userTypesCount(userTypes.Activist)).to.equal(8);
+        });
+
+        it("should return error message when vacancies are full", async () => {
+          await addUsers(47, 48, userTypes.Activist);
+          await addInvitation(owner, signers[48], userTypes.Activist, owner);
+
+          await expect(addUser(signers[48], userTypes.Activist, owner)).to.be.revertedWith("Proportionality invalid");
+        });
+
+        it("should open a new vacancy when regenerators reach the next proportionality", async () => {
+          await addUsers(47, 48, userTypes.Activist);
+          await addUsers(48, 49, userTypes.Regenerator);
+          await addInvitation(owner, signers[49], userTypes.Activist, owner);
+          await addUser(signers[49], userTypes.Activist, owner);
+
+          expect(await instance.userTypesCount(userTypes.Activist)).to.equal(9);
         });
       });
 
@@ -392,6 +447,14 @@ describe("CommunityRules", function () {
         });
       });
 
+      context("when the user type is Supporter", () => {
+        it("should return error message", async () => {
+          await expect(addInvitation(owner, user1Address, userTypes.Supporter, owner)).to.be.revertedWith(
+            "Supporters declare their inviter"
+          );
+        });
+      });
+
       context("when dont invited yet", () => {
         beforeEach(async () => {
           receipt = await addInvitation(owner, user1Address, userTypes.Regenerator, owner);
@@ -414,6 +477,124 @@ describe("CommunityRules", function () {
     });
 
     context("without allowed caller", () => {});
+  });
+
+  describe("#setSupporterInviter", () => {
+    beforeEach(async () => {
+      await instance.setContractCall(owner, owner, owner);
+      await addUser(user2Address, userTypes.Supporter, owner);
+    });
+
+    context("when the declared inviter is a supporter", () => {
+      let receipt;
+
+      beforeEach(async () => {
+        receipt = await instance.setSupporterInviter(user1Address, user2Address);
+      });
+
+      it("should record the invitation", async () => {
+        const invitation = await instance.getInvitation(user1Address);
+
+        expect(invitation.invited).to.equal(user1Address.address);
+        expect(invitation.inviter).to.equal(user2Address.address);
+        expect(invitation.userType).to.equal(userTypes.Supporter);
+        expect(invitation.createdAtBlock).to.be.greaterThan(0);
+      });
+
+      it("should emit InvitationAdded", async () => {
+        await expect(receipt)
+          .to.emit(instance, "InvitationAdded")
+          .withArgs(user2Address.address, user1Address.address, userTypes.Supporter);
+      });
+    });
+
+    context("when no inviter is declared", () => {
+      it("should not record an invitation", async () => {
+        await instance.setSupporterInviter(user1Address, ethers.ZeroAddress);
+
+        const invitation = await instance.getInvitation(user1Address);
+        expect(invitation.invited).to.equal(ethers.ZeroAddress);
+        expect(invitation.createdAtBlock).to.equal(0);
+      });
+
+      it("should not emit InvitationAdded", async () => {
+        await expect(instance.setSupporterInviter(user1Address, ethers.ZeroAddress)).not.to.emit(
+          instance,
+          "InvitationAdded"
+        );
+      });
+    });
+
+    context("when the address has an invitation for another user type", () => {
+      beforeEach(async () => {
+        await addInvitation(owner, user1Address, userTypes.Regenerator, owner);
+      });
+
+      it("should return error message when an inviter is declared", async () => {
+        await expect(instance.setSupporterInviter(user1Address, user2Address)).to.be.revertedWith("Already invited");
+      });
+
+      it("should return error message when no inviter is declared", async () => {
+        await expect(instance.setSupporterInviter(user1Address, ethers.ZeroAddress)).to.be.revertedWith(
+          "Already invited"
+        );
+      });
+
+      it("should keep the invitation", async () => {
+        await expect(instance.setSupporterInviter(user1Address, ethers.ZeroAddress)).to.be.reverted;
+
+        const invitation = await instance.getInvitation(user1Address);
+        expect(invitation.inviter).to.equal(owner.address);
+        expect(invitation.userType).to.equal(userTypes.Regenerator);
+      });
+    });
+
+    context("when the declared inviter is not a supporter", () => {
+      it("should return error message", async () => {
+        await addInvitation(owner, user3Address, userTypes.Regenerator, owner);
+        await addUser(user3Address, userTypes.Regenerator, owner);
+
+        await expect(instance.setSupporterInviter(user1Address, user3Address)).to.be.revertedWith(
+          "Inviter must be a supporter"
+        );
+      });
+    });
+
+    context("when the declared inviter is not registered", () => {
+      it("should return error message", async () => {
+        await expect(instance.setSupporterInviter(user1Address, user3Address)).to.be.revertedWith(
+          "Inviter must be a supporter"
+        );
+      });
+    });
+
+    context("when the address is already registered", () => {
+      it("should return error message", async () => {
+        await expect(instance.setSupporterInviter(user2Address, ethers.ZeroAddress)).to.be.revertedWith(
+          "Already registered"
+        );
+      });
+    });
+
+    context("when the caller is not the SupporterRules", () => {
+      it("should return error message", async () => {
+        await instance.setContractCall(owner, owner, user3Address);
+
+        await expect(instance.setSupporterInviter(user1Address, user2Address)).to.be.revertedWith(
+          "Caller must be system contract"
+        );
+      });
+    });
+
+    context("without allowed caller", () => {
+      it("should return error message", async () => {
+        await instance.setContractCall(owner, owner, user3Address);
+
+        await expect(instance.connect(user3Address).setSupporterInviter(user1Address, user2Address)).to.be.revertedWith(
+          "Not allowed caller"
+        );
+      });
+    });
   });
 
   describe("#getInvitation", () => {
@@ -781,21 +962,33 @@ describe("CommunityRules", function () {
       await addUser(user5Address, userTypes.Researcher, owner);
     });
 
-    context("when have 4 voters", () => {
+    context("when have 3 voters", () => {
       context("when all voters is not denied", () => {
-        it("must returns 4 voters", async () => {
+        it("must returns 3 voters", async () => {
           const votersCount = await instance.votersCount();
 
-          expect(votersCount).to.equal(4);
+          expect(votersCount).to.equal(3);
         });
       });
 
       context("when some voters is  denied", () => {
         beforeEach(async () => {
-          await instance.setToDenied(user2Address);
+          await instance.setToDenied(user3Address);
         });
 
         it("must return only valid voters", async () => {
+          const votersCount = await instance.votersCount();
+
+          expect(votersCount).to.equal(2);
+        });
+      });
+
+      context("when an activist is denied", () => {
+        beforeEach(async () => {
+          await instance.setToDenied(user2Address);
+        });
+
+        it("must not change voters count", async () => {
           const votersCount = await instance.votersCount();
 
           expect(votersCount).to.equal(3);
