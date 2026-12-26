@@ -628,6 +628,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
    * @notice Imports the regenerator counters of the previous deployment.
    * @param _totalCertifiedRegenerators Total certified regenerators.
    * @param _regenerationArea Total regeneration area.
+   * @param _verifiedArea Area of the regenerators with at least one valid inspection that were not denied.
    * @param eras Eras with new certifications.
    * @param newCertifications New certified regenerators of each era.
    * @param inspectionIds Inspections already processed.
@@ -635,6 +636,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
   function migrateRegeneratorsTotals(
     uint256 _totalCertifiedRegenerators,
     uint256 _regenerationArea,
+    uint256 _verifiedArea,
     uint256[] calldata eras,
     uint256[] calldata newCertifications,
     uint64[] calldata inspectionIds
@@ -643,6 +645,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
 
     totalCertifiedRegenerators = _totalCertifiedRegenerators;
     regenerationArea = _regenerationArea;
+    verifiedArea = _verifiedArea;
     for (uint256 i = 0; i < eras.length; i++) newCertificationRegenerators[eras[i]] = newCertifications[i];
     for (uint256 i = 0; i < inspectionIds.length; i++) processedInspections[inspectionIds[i]] = true;
   }

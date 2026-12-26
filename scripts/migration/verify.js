@@ -4,7 +4,7 @@
 const hre = require("hardhat");
 const fs = require("fs");
 const path = require("path");
-const { NOT_REPLAYED } = require("./import");
+const { NOT_REPLAYED, verifiedArea } = require("./import");
 const { takeSnapshot } = require("./snapshot");
 
 const { ethers } = hre;
@@ -112,26 +112,42 @@ async function verifyDeployment(v1, addresses, options = {}) {
     includeEra0: options.includeEra0,
   });
 
+  const stateReport = compareState(v1, v2, map, { skipContracts: options.skipContracts || new Set() });
+  // The verified area must be the sum of the areas that a denial or an invalidation can subtract from it.
+  const regenerators = v2.state.RegeneratorRules;
+  const areaSum = verifiedArea(regenerators);
+  if (regenerators.scalars.verifiedArea !== areaSum) {
+    (stateReport.RegeneratorRules ||= []).push({
+      path: "RegeneratorRules.verifiedArea (sum of the verified regenerators)",
+      expected: areaSum,
+      actual: regenerators.scalars.verifiedArea,
+    });
+  }
+
   return {
-    stateReport: compareState(v1, v2, map, { skipContracts: options.skipContracts || new Set() }),
+    stateReport,
     eventsReport: compareEvents(v1, v2),
   };
 }
 
 /**
- * Loads the expected differences between v1 and v2. Paths may name a contract of the new deployment between braces,
- * such as {SupporterRules}, replaced by its address. `v2: null` means the value is absent in v2.
+ * Loads the expected differences between v1 and v2. Paths and v2 values may name a contract of the new deployment
+ * between braces, such as {SupporterRules}, replaced by its address. `v2: null` means the value is absent in v2.
+ * When two files list the same path, the last one applies.
  * @param file JSON file with a `differences` array of { path, v1, v2, reason }.
  * @param addresses Contract name => address of the new deployment.
  */
 function loadExpectedDifferences(file, addresses) {
   const { differences } = JSON.parse(fs.readFileSync(file, "utf8"));
-  return differences.map((item) => ({
-    ...item,
-    path: item.path.replace(/\{(\w+)\}/g, (match, name) => {
+  const resolve = (text, item) =>
+    text.replace(/\{(\w+)\}/g, (match, name) => {
       if (!addresses[name]) throw new Error(`${file}: unknown contract ${name} in ${item.path}`);
       return addresses[name];
-    }),
+    });
+  return differences.map((item) => ({
+    ...item,
+    path: resolve(item.path, item),
+    v2: typeof item.v2 === "string" ? resolve(item.v2, item) : item.v2,
   }));
 }
 

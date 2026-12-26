@@ -5,7 +5,7 @@
     {
       "path": "RegenerationCreditImpact.scalars.areaPerToken",
       "v1": "9600072220101040",
-      "v2": "11367375000000000",
+      "v2": "9830512500000000",
       "reason": "Era 0: the pools start with their full allocation, so the circulating supply and the impact per token change. Values for migration/era0/config.json."
     },
     {

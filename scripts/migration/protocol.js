@@ -28,7 +28,8 @@ async function deploy(name, args) {
 
 /**
  * Deploys the protocol with the v1 parameters read from the snapshot.
- * @param options.keepEraClock Use the v1 `deployedAt` of each pool (snapshot `meta.clocks`) instead of the deploy block.
+ * @param options.keepEraClock Use the v1 `deployedAt` of each pool (snapshot `meta.clocks`) instead of a new
+ * clock that starts at the same block for every pool.
  * @returns Contract name => ethers contract, connected to the deployer (migrator).
  */
 async function deployProtocol(snapshot, options) {
@@ -36,7 +37,9 @@ async function deployProtocol(snapshot, options) {
   const settings = snapshot.state.CommunityRules.mappings.getUserTypeSettings;
   const proportionality = (type) => settings[type]?.proportionalityOnRegister ?? 0;
   const clocks = snapshot.meta.clocks;
-  const deployedAt = (pool) => (options.keepEraClock ? clocks[pool].deployedAt : 0);
+  // A new era clock starts at the same block for every pool, so all pools change era together.
+  const eraStart = options.keepEraClock ? 0 : await ethers.provider.getBlockNumber();
+  const deployedAt = (pool) => (options.keepEraClock ? clocks[pool].deployedAt : eraStart);
   const blocksPerEra = clocks.RegeneratorPool.blocksPerEra;
 
   const c = {};
@@ -183,7 +186,7 @@ async function configure(c, snapshot) {
   }
   await tx(
     "CommunityRules contract call",
-    c.CommunityRules.setContractCall(t("InvitationRules"), t("ValidationRules"))
+    c.CommunityRules.setContractCall(t("InvitationRules"), t("ValidationRules"), t("SupporterRules"))
   );
   for (const [pool, rules] of [
     ["ActivistPool", "ActivistRules"],

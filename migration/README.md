@@ -13,6 +13,9 @@ can check that the v2 deployment reproduces v1.
 - `<Contract>.json`: state of each contract (public getters and private mappings read from storage). Mapping entries
   with default values are omitted.
 
+One value differs from v1 on purpose: the `carbonImpact` of the calculator item "Carne" in `ResearcherRules.json` was
+published in v1 as 4026 and is corrected to 40260.
+
 Actions on v1 after the snapshot block are not migrated.
 
 ## How the migration works
@@ -31,12 +34,18 @@ See `scripts/migration/migrate.js`.
 
 ## Expected differences
 
-`expected-differences.json` lists each expected difference with its path and its v1 and v2 values. A path may name a
-contract of the new deployment between braces, such as `{SupporterRules}`. Summary:
+`expected-differences.json` lists each expected difference with its path and its v1 and v2 values. A path or a v2 value
+may name a contract of the new deployment between braces, such as `{SupporterRules}`. Summary:
 
 - `votersCount` and `votesToInvalidate`: activists are no longer counted as voters, and invalidations require at
   least 3 votes.
 - Token allowances are not migrated.
+- Voters and inviters need at least one valid work: users of the voter types with level 0 lose `canVote` and
+  `canSendInvite` until they publish.
+- `RegeneratorRules.verifiedArea` is new: the area of the regenerators with at least one valid inspection that were
+  not denied, used as the verified area impact (`totalAreaImpact` and `areaPerToken` follow it).
+- Supporter invitations are not migrated: Supporters declare their inviter at registration, and a stored invitation
+  would keep the address from registering. Supporters registered in v1 keep their registration, without an inviter.
 - Regeneration index descriptions follow the new thresholds.
 - Replayed events carry the block and timestamp of the migration.
 
@@ -68,7 +77,7 @@ the pools, the balances of the users paid or funding the era 0, and the per-toke
 reports the common differences.
 
 The per-token values of `RegenerationCreditImpact` in this scenario are listed in `era0/expected-differences.json`,
-loaded with `expected-differences.json` when `MIGRATION_SCENARIO=era0`. They depend on `era0/config.json`.
+loaded after `expected-differences.json` when `MIGRATION_SCENARIO=era0`, replacing the paths listed in both. They depend on `era0/config.json`.
 
 ## Unsupported state
 
