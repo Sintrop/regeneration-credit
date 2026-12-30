@@ -102,14 +102,20 @@ describe("ValidationRules", () => {
 
   const addDeveloper = async (name, from) => {
     await developerRules.connect(from).addDeveloper(name, "photoURL");
+    // A voter needs at least one valid work.
+    await developerRules.connect(from).addReport("description", "report");
   };
 
   const addResearcher = async (name, from) => {
     await researcherRules.connect(from).addResearcher(name, "photoURL");
+    // A voter needs at least one valid work.
+    await researcherRules.connect(from).addResearch("title", "thesis", "file");
   };
 
   const addContributor = async (name, from) => {
     await contributorRules.connect(from).addContributor(name, "photoURL");
+    // A voter needs at least one valid work.
+    await contributorRules.connect(from).addContribution("description", "report");
   };
 
   const addActivist = async (name, from) => {
@@ -125,7 +131,7 @@ describe("ValidationRules", () => {
   };
 
   const addSupporter = async (name, from) => {
-    await supporterRules.connect(from).addSupporter(name, "photoURL", "description");
+    await supporterRules.connect(from).addSupporter(name, "photoURL", "description", ethers.ZeroAddress);
   };
 
   const coordinates = () => {
@@ -288,7 +294,7 @@ describe("ValidationRules", () => {
 
     await regenerationCredit.addContractPool(regeneratorRules.target, regeneratorPoolArgs.totalTokens);
 
-    await communityRules.setContractCall(owner, instance);
+    await communityRules.setContractCall(owner, instance, supporterRules.target);
     await activistRules.setContractCall(owner, instance);
     await regeneratorRules.setContractCall(owner, instance);
     await inspectorRules.setContractCall(owner, instance);
@@ -316,7 +322,7 @@ describe("ValidationRules", () => {
           await addDeveloper("Developer  A", dev1Address);
           await addDeveloper("Developer  B", dev2Address);
 
-          await communityRules.setContractCall(owner, owner);
+          await communityRules.setContractCall(owner, owner, supporterRules.target);
 
           await denyUser(dev2Address);
         });
@@ -367,9 +373,15 @@ describe("ValidationRules", () => {
                 expect(eraLevels).to.equal(0);
               });
 
-              it("should increment the voter's validationPoints by one", async () => {
+              it("should not grant a validation point before the denial", async () => {
                 const validationPoints = await instance.validationPoints(dev1Address);
-                expect(validationPoints).to.equal(1);
+                expect(validationPoints).to.equal(0);
+              });
+
+              it("should not allow claiming a point for a user not denied", async () => {
+                await expect(instance.connect(dev1Address).claimValidationPoint(dev2Address, 1)).to.be.revertedWith(
+                  "User not denied by votes"
+                );
               });
             });
 
@@ -452,9 +464,15 @@ describe("ValidationRules", () => {
                 expect(inviterPenalties).to.equal(0);
               });
 
-              it("should increment the voter's validationPoints by one", async () => {
+              it("should not grant a validation point before the denial", async () => {
                 const validationPoints = await instance.validationPoints(user1Address);
-                expect(validationPoints).to.equal(1);
+                expect(validationPoints).to.equal(0);
+              });
+
+              it("should not allow claiming a point for a user not denied", async () => {
+                await expect(instance.connect(user1Address).claimValidationPoint(user2Address, 1)).to.be.revertedWith(
+                  "User not denied by votes"
+                );
               });
             });
 
@@ -537,9 +555,15 @@ describe("ValidationRules", () => {
                 expect(inviterPenalties).to.equal(0);
               });
 
-              it("should increment the voter's validationPoints by one", async () => {
+              it("should not grant a validation point before the denial", async () => {
                 const validationPoints = await instance.validationPoints(user1Address);
-                expect(validationPoints).to.equal(1);
+                expect(validationPoints).to.equal(0);
+              });
+
+              it("should not allow claiming a point for a user not denied", async () => {
+                await expect(instance.connect(user1Address).claimValidationPoint(user2Address, 1)).to.be.revertedWith(
+                  "User not denied by votes"
+                );
               });
             });
 
@@ -604,12 +628,34 @@ describe("ValidationRules", () => {
             await addDeveloper("User  A", user1Address);
             await addDeveloper("User  B", user2Address);
             await addDeveloper("User  C", user3Address);
-            await addDeveloper("User  F", user4Address);
-            await addDeveloper("User  D", user5Address);
-            await addDeveloper("User  E", user6Address);
+            // Developers without reports keep the first three above the average.
+            await developerRules.connect(user4Address).addDeveloper("User  F", "photoURL");
+            await developerRules.connect(user5Address).addDeveloper("User  D", "photoURL");
+            await developerRules.connect(user6Address).addDeveloper("User  E", "photoURL");
+          });
 
-            await developerRules.connect(user1Address).addReport("description", "report");
-            await developerRules.connect(user2Address).addReport("description", "report");
+          context("when the hunter is denied before the denial completes", () => {
+            beforeEach(async () => {
+              await addInvitation(owner, regenerator1Address, userTypes.Regenerator, owner);
+              await addRegenerator("Regenerator A", regenerator1Address);
+
+              await instance.connect(user1Address).addUserValidation(regenerator1Address, "my justification");
+              await communityRules.setToDenied(user1Address);
+
+              await instance.connect(user2Address).addUserValidation(regenerator1Address, "my justification");
+              await instance.connect(user3Address).addUserValidation(regenerator1Address, "my justification");
+            });
+
+            it("should deny the user", async () => {
+              expect(await communityRules.isDenied(regenerator1Address)).to.equal(true);
+            });
+
+            it("should not add a level to the denied hunter", async () => {
+              const era = await validationPool.currentContractEra();
+
+              expect(await validationPool.eraLevels(era, user1Address)).to.equal(0);
+              expect(await instance.totalValidationLevels(user1Address)).to.equal(0);
+            });
           });
 
           context("when current era is 1", () => {
@@ -622,16 +668,17 @@ describe("ValidationRules", () => {
                 await addRegenerator("Regenerator B", regenerator2Address);
 
                 await instance.connect(user1Address).addUserValidation(regenerator1Address, "my justification");
+                await instance.connect(user2Address).addUserValidation(regenerator1Address, "my justification");
 
                 receipt = await instance
-                  .connect(user2Address)
+                  .connect(user3Address)
                   .addUserValidation(regenerator1Address, "my justification");
               });
 
               it("should add validation", async () => {
                 const validations = await instance.getUserValidations(regenerator1Address, 1);
 
-                expect(validations).to.equal(2);
+                expect(validations).to.equal(3);
               });
 
               it("user type must be denied", async () => {
@@ -678,6 +725,32 @@ describe("ValidationRules", () => {
                 const totalLevels = await instance.totalValidationLevels(user1Address);
                 expect(totalLevels).to.equal(1);
               });
+
+              it("should record the era of the denial by votes", async () => {
+                expect(await instance.deniedByVotesEra(regenerator1Address)).to.equal(1);
+              });
+
+              it("should grant one point to each voter that claims it", async () => {
+                await instance.connect(user1Address).claimValidationPoint(regenerator1Address, 1);
+                await instance.connect(user2Address).claimValidationPoint(regenerator1Address, 1);
+
+                expect(await instance.validationPoints(user1Address)).to.equal(1);
+                expect(await instance.validationPoints(user2Address)).to.equal(1);
+              });
+
+              it("should not grant the same point twice", async () => {
+                await instance.connect(user1Address).claimValidationPoint(regenerator1Address, 1);
+
+                await expect(
+                  instance.connect(user1Address).claimValidationPoint(regenerator1Address, 1)
+                ).to.be.revertedWith("Point already claimed");
+              });
+
+              it("should not grant a point to who did not vote", async () => {
+                await expect(
+                  instance.connect(user4Address).claimValidationPoint(regenerator1Address, 1)
+                ).to.be.revertedWith("No vote");
+              });
             });
 
             context("with inspector", () => {
@@ -696,12 +769,13 @@ describe("ValidationRules", () => {
 
                 await instance.connect(user1Address).addUserValidation(inspector1Address, "my justification");
                 await instance.connect(user2Address).addUserValidation(inspector1Address, "my justification");
+                await instance.connect(user3Address).addUserValidation(inspector1Address, "my justification");
               });
 
               it("should add validation", async () => {
                 const validations = await instance.getUserValidations(inspector1Address, 5);
 
-                expect(validations).to.equal(2);
+                expect(validations).to.equal(3);
               });
 
               it("user must be denied", async () => {
@@ -738,16 +812,15 @@ describe("ValidationRules", () => {
                 await addContributor("Contributor  A", contributor1Address);
                 await addContributor("Contributor  B", contributor2Address);
 
-                await contributorRules.connect(contributor1Address).addContribution("description", "contribution");
-
                 await instance.connect(user1Address).addUserValidation(contributor1Address, "my justification");
                 await instance.connect(user2Address).addUserValidation(contributor1Address, "my justification");
+                await instance.connect(user3Address).addUserValidation(contributor1Address, "my justification");
               });
 
               it("should add validation", async () => {
                 const validations = await instance.getUserValidations(contributor1Address, 1);
 
-                expect(validations).to.equal(2);
+                expect(validations).to.equal(3);
               });
 
               it("user must be denied", async () => {
@@ -784,16 +857,15 @@ describe("ValidationRules", () => {
                 await addDeveloper("Developer  A", dev1Address);
                 await addDeveloper("Developer  A", dev2Address);
 
-                await developerRules.connect(dev1Address).addReport("description", "report");
-
                 await instance.connect(user1Address).addUserValidation(dev1Address, "my justification");
                 await instance.connect(user2Address).addUserValidation(dev1Address, "my justification");
+                await instance.connect(user3Address).addUserValidation(dev1Address, "my justification");
               });
 
               it("should add validation", async () => {
                 const validations = await instance.getUserValidations(dev1Address, 1);
 
-                expect(validations).to.equal(2);
+                expect(validations).to.equal(3);
               });
 
               it("user must be denied", async () => {
@@ -830,16 +902,15 @@ describe("ValidationRules", () => {
                 await addResearcher("Researcher  A", resea1Address);
                 await addResearcher("Researcher  B", resea2Address);
 
-                await addResearch(resea1Address);
-
                 await instance.connect(user1Address).addUserValidation(resea1Address, "my justification");
                 await instance.connect(user2Address).addUserValidation(resea1Address, "my justification");
+                await instance.connect(user3Address).addUserValidation(resea1Address, "my justification");
               });
 
               it("should add validation", async () => {
                 const validations = await instance.getUserValidations(resea1Address, 1);
 
-                expect(validations).to.equal(2);
+                expect(validations).to.equal(3);
               });
 
               it("user must be denied", async () => {
@@ -885,12 +956,29 @@ describe("ValidationRules", () => {
 
                 await instance.connect(user1Address).addUserValidation(regenerator1Address, "my justification");
                 await instance.connect(user2Address).addUserValidation(regenerator1Address, "my justification");
+                await instance.connect(user3Address).addUserValidation(regenerator1Address, "my justification");
               });
 
               it("should add validation", async () => {
                 const validations = await instance.getUserValidations(regenerator1Address, 2);
 
-                expect(validations).to.equal(2);
+                expect(validations).to.equal(3);
+              });
+
+              it("should record the era of the denial and reward only the votes of that era", async () => {
+                expect(await instance.deniedByVotesEra(regenerator1Address)).to.equal(2);
+
+                await instance.connect(user1Address).claimValidationPoint(regenerator1Address, 2);
+                await instance.connect(user2Address).claimValidationPoint(regenerator1Address, 2);
+                expect(await instance.validationPoints(user1Address)).to.equal(1);
+                expect(await instance.validationPoints(user2Address)).to.equal(1);
+
+                await expect(
+                  instance.connect(user1Address).claimValidationPoint(regenerator1Address, 1)
+                ).to.be.revertedWith("User not denied by votes");
+                await expect(
+                  instance.connect(user2Address).claimValidationPoint(regenerator1Address, 1)
+                ).to.be.revertedWith("No vote");
               });
 
               it("user type must be denied", async () => {
@@ -1090,10 +1178,10 @@ describe("ValidationRules", () => {
         await mockContract.mock.votersCount.returns(8);
       });
 
-      it("returns 2", async () => {
+      it("returns 3", async () => {
         const votesToInvalidate = await instance.votesToInvalidate();
 
-        expect(votesToInvalidate).to.equal(2);
+        expect(votesToInvalidate).to.equal(3);
       });
     });
 
@@ -1265,6 +1353,9 @@ describe("ValidationRules", () => {
 
         await addInvitation(owner, user1Address, userTypes.Developer, owner);
         await addDeveloper("Developer C", user1Address);
+
+        await addInvitation(owner, user20Address, userTypes.Developer, owner);
+        await addDeveloper("Developer E", user20Address);
       });
 
       context("when can withdraw tokens", () => {
@@ -1273,6 +1364,7 @@ describe("ValidationRules", () => {
             beforeEach(async () => {
               await instance.connect(dev1Address).addUserValidation(user1Address, "my justification");
               await instance.connect(dev2Address).addUserValidation(user1Address, "my justification");
+              await instance.connect(user20Address).addUserValidation(user1Address, "my justification");
 
               await advanceBlock(validationPoolParams.blocksPerEra + 2);
               await instance.connect(dev1Address).withdraw();
@@ -1303,11 +1395,13 @@ describe("ValidationRules", () => {
 
                 await instance.connect(dev1Address).addUserValidation(user1Address, "my justification");
                 await instance.connect(dev2Address).addUserValidation(user1Address, "my justification");
+                await instance.connect(user20Address).addUserValidation(user1Address, "my justification");
 
                 await advanceBlock(10);
 
                 await instance.connect(dev2Address).addUserValidation(user2Address, "my justification");
                 await instance.connect(dev1Address).addUserValidation(user2Address, "my justification");
+                await instance.connect(user20Address).addUserValidation(user2Address, "my justification");
 
                 await advanceBlock(validationPoolParams.blocksPerEra + 2);
                 await instance.connect(dev1Address).withdraw();
@@ -1366,10 +1460,12 @@ describe("ValidationRules", () => {
 
             await instance.connect(dev1Address).addUserValidation(user1Address, "my justification");
             await instance.connect(dev2Address).addUserValidation(user1Address, "my justification");
+            await instance.connect(user20Address).addUserValidation(user1Address, "my justification");
             await advanceBlock(validationPoolParams.blocksPerEra + 2);
 
             await instance.connect(dev1Address).addUserValidation(user2Address, "my justification");
             await instance.connect(dev2Address).addUserValidation(user2Address, "my justification");
+            await instance.connect(user20Address).addUserValidation(user2Address, "my justification");
             await advanceBlock(validationPoolParams.blocksPerEra + 2);
 
             await instance.connect(dev1Address).withdraw();
@@ -1625,6 +1721,11 @@ describe("ValidationRules", () => {
         await advanceBlock(timeBetweenVotes);
         await instance.connect(dev1Address).addUserValidation(user50Address, "my justification");
         await advanceBlock(timeBetweenVotes);
+
+        // Votes no longer grant points; points come from claims after denials.
+        await instance.newAllowedCaller(owner);
+        const pointsPerLevel = await instance.POINTS_PER_LEVEL();
+        for (let i = 0; i < pointsPerLevel; i++) await instance.addValidationPoint(dev1Address);
       });
 
       it("should have accumulated the correct number of points before exchange", async () => {

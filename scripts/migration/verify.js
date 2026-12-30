@@ -4,13 +4,14 @@
 const hre = require("hardhat");
 const fs = require("fs");
 const path = require("path");
-const { NOT_REPLAYED } = require("./import");
+const { NOT_REPLAYED, verifiedArea } = require("./import");
 const { takeSnapshot } = require("./snapshot");
 
 const { ethers } = hre;
 
 // Expected differences between v1 and v2, see loadExpectedDifferences.
 const DEFAULT_EXPECTED = path.join(__dirname, "../../migration/expected-differences.json");
+const ERA0_EXPECTED = path.join(__dirname, "../../migration/era0/expected-differences.json");
 
 // Values that legitimately differ between deployments.
 const IGNORED_SCALARS = new Set(["owner", "migrator"]);
@@ -91,6 +92,7 @@ function compareEvents(v1, v2) {
  * @param v1 Snapshot loaded with loadSnapshot.
  * @param addresses Contract name => address of the new deployment.
  * @param options.skipContracts Contract names left out of the state comparison.
+ * @param options.includeEra0 Also read era 0 (era 0 scenario).
  * @returns { stateReport, eventsReport }
  */
 async function verifyDeployment(v1, addresses, options = {}) {
@@ -107,28 +109,45 @@ async function verifyDeployment(v1, addresses, options = {}) {
     block: options.block ?? (await ethers.provider.getBlockNumber()),
     extraAddresses,
     checkCreationBlock: false,
+    includeEra0: options.includeEra0,
   });
 
+  const stateReport = compareState(v1, v2, map, { skipContracts: options.skipContracts || new Set() });
+  // The verified area must be the sum of the areas that a denial or an invalidation can subtract from it.
+  const regenerators = v2.state.RegeneratorRules;
+  const areaSum = verifiedArea(regenerators);
+  if (regenerators.scalars.verifiedArea !== areaSum) {
+    (stateReport.RegeneratorRules ||= []).push({
+      path: "RegeneratorRules.verifiedArea (sum of the verified regenerators)",
+      expected: areaSum,
+      actual: regenerators.scalars.verifiedArea,
+    });
+  }
+
   return {
-    stateReport: compareState(v1, v2, map, { skipContracts: options.skipContracts || new Set() }),
+    stateReport,
     eventsReport: compareEvents(v1, v2),
   };
 }
 
 /**
- * Loads the expected differences between v1 and v2. Paths may name a contract of the new deployment between braces,
- * such as {SupporterRules}, replaced by its address. `v2: null` means the value is absent in v2.
+ * Loads the expected differences between v1 and v2. Paths and v2 values may name a contract of the new deployment
+ * between braces, such as {SupporterRules}, replaced by its address. `v2: null` means the value is absent in v2.
+ * When two files list the same path, the last one applies.
  * @param file JSON file with a `differences` array of { path, v1, v2, reason }.
  * @param addresses Contract name => address of the new deployment.
  */
 function loadExpectedDifferences(file, addresses) {
   const { differences } = JSON.parse(fs.readFileSync(file, "utf8"));
-  return differences.map((item) => ({
-    ...item,
-    path: item.path.replace(/\{(\w+)\}/g, (match, name) => {
+  const resolve = (text, item) =>
+    text.replace(/\{(\w+)\}/g, (match, name) => {
       if (!addresses[name]) throw new Error(`${file}: unknown contract ${name} in ${item.path}`);
       return addresses[name];
-    }),
+    });
+  return differences.map((item) => ({
+    ...item,
+    path: resolve(item.path, item),
+    v2: typeof item.v2 === "string" ? resolve(item.v2, item) : item.v2,
   }));
 }
 
@@ -198,12 +217,15 @@ function printReport({ stateReport, eventsReport }, options = {}) {
  * @param v1 Snapshot loaded with loadSnapshot.
  * @param addresses Contract name => address of the new deployment.
  * @param options Options of verifyDeployment, plus `expectedFiles`, the expected differences files. Default:
- * MIGRATION_EXPECTED (comma separated), else migration/expected-differences.json.
+ * MIGRATION_EXPECTED (comma separated), else migration/expected-differences.json, plus
+ * migration/era0/expected-differences.json in the era 0 scenario.
  */
 async function verifyOrFail(v1, addresses, options = {}) {
   const files =
     options.expectedFiles ??
-    (process.env.MIGRATION_EXPECTED ? process.env.MIGRATION_EXPECTED.split(",").filter(Boolean) : [DEFAULT_EXPECTED]);
+    (process.env.MIGRATION_EXPECTED
+      ? process.env.MIGRATION_EXPECTED.split(",").filter(Boolean)
+      : [DEFAULT_EXPECTED, ...(options.includeEra0 ? [ERA0_EXPECTED] : [])]);
   const expected = files.flatMap((file) => loadExpectedDifferences(file, addresses));
   console.log(`Expected differences: ${files.join(", ")}`);
   const problems = printReport(await verifyDeployment(v1, addresses, options), { expected });

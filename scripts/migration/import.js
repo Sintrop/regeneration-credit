@@ -110,6 +110,7 @@ const chunk = (items, size = BATCH) => {
 };
 
 const values = (mapping) => Object.values(mapping || {});
+const SUPPORTER = "7";
 const byId = (a, b) => Number(a.id) - Number(b.id);
 const pairs = (mapping) => Object.keys(mapping || {}).map((key) => key.split(":"));
 
@@ -142,7 +143,9 @@ async function importToken(token, s, ctx) {
 
 async function importCommunity(community, s) {
   const users = Object.entries(s.mappings.getUser || {});
-  const invitations = values(s.mappings.getInvitation);
+  // Supporters declare their inviter at registration, and a stored invitation would keep the address from registering:
+  // no Supporter invitation is imported.
+  const invitations = values(s.mappings.getInvitation).filter((invitation) => invitation.userType !== SUPPORTER);
   for (const part of chunk(users, 100)) {
     await send(
       "users",
@@ -183,6 +186,13 @@ async function importInvitation(invitation, s) {
   );
 }
 
+// Area of the regenerators with at least one valid inspection that were not denied (verified impact).
+const verifiedArea = (s) =>
+  Object.entries(s.mappings.getRegenerator || {})
+    .filter(([address, regenerator]) => s.mappings.impactRegenerators?.[address] && !regenerator.isFullyInvalidated)
+    .reduce((total, [, regenerator]) => total + BigInt(regenerator.totalArea), 0n)
+    .toString();
+
 async function importRegenerators(rules, s) {
   for (const [address, regenerator] of Object.entries(s.mappings.getRegenerator || {})) {
     await send(
@@ -203,6 +213,7 @@ async function importRegenerators(rules, s) {
     rules.migrateRegeneratorsTotals(
       s.scalars.totalCertifiedRegenerators,
       s.scalars.regenerationArea,
+      verifiedArea(s),
       certifications.map(([era]) => era),
       certifications.map(([, total]) => total),
       Object.keys(s.storage?.processedInspections || {})
@@ -433,6 +444,7 @@ async function closeMigration(contracts) {
 module.exports = {
   loadSnapshot,
   checkSupportedState,
+  verifiedArea,
   importSnapshot,
   closeMigration,
   replayLogs,

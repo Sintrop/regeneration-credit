@@ -117,6 +117,10 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
   /// @notice The address of the `InspectionRules` contract.
   address public validationRulesAddress;
 
+  /// @notice The regeneration area (in square meters [m²]) of the regenerators with at least one valid
+  /// inspection that were not denied. It is the area used as verified impact.
+  uint256 public verifiedArea;
+
   // --- Constructor ---
 
   /**
@@ -322,7 +326,8 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
    * @param addr The regenerator's wallet address.
    */
   function decrementInspections(address addr) external mustBeAllowedCaller mustBeContractCall(inspectionRulesAddress) {
-    uint256 totalInspections = regenerators[addr].totalInspections;
+    Regenerator storage regenerator = regenerators[addr];
+    uint256 totalInspections = regenerator.totalInspections;
 
     require(totalInspections > 0, "totalInspections invalid");
 
@@ -332,6 +337,9 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
         newCertificationRegenerators[era]--;
       }
       impactRegenerators[addr] = false;
+
+      // Without valid inspections, the area is no longer verified. A denied regenerator already lost it.
+      if (!regenerator.isFullyInvalidated) verifiedArea -= regenerator.totalArea;
     }
 
     if (totalInspections == MAXIMUM_INSPECTIONS) {
@@ -339,7 +347,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
       certifiedRegenerators[addr] = false;
     }
 
-    regenerators[addr].totalInspections--;
+    regenerator.totalInspections--;
   }
 
   /**
@@ -356,20 +364,11 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
   }
 
   /**
-   * @notice Processes actions after an inspector accepts an inspection request from a regenerator.
-   * Sets the regenerator's `_pendingInspection` status to `false`.
-   * @dev This function is intended to be called by a whitelisted external contract, the InspectorRules.
-   * @param addr The regenerator's wallet address.
-   */
-  function afterAcceptInspection(address addr) external mustBeAllowedCaller mustBeContractCall(inspectionRulesAddress) {
-    _pendingInspection(addr, false);
-  }
-
-  /**
    * @notice Processes actions after an inspection is successfully realized for a regenerator's area.
-   * Increments the regenerator's total inspections and updates their regeneration score.
+   * Sets the `_pendingInspection` status to `false`, increments the regenerator's total inspections
+   * and updates their regeneration score.
    * @dev This function is intended to be called by a whitelisted external contract, the InspectionRules
-   * after an inspection is completed.
+   * after an inspection is completed. A denied regenerator cannot receive an inspection.
    * @param addr The regenerator's wallet address.
    * @param score The score obtained from the realized inspection, to be added to the regenerator's total score.
    * @param inspectionId The id of the realized inspection.
@@ -381,9 +380,12 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
     uint64 inspectionId
   ) external mustBeAllowedCaller mustBeContractCall(inspectionRulesAddress) nonReentrant returns (uint256) {
     require(score <= MAX_SCORE, "Maximum score");
+    require(!regenerators[addr].isFullyInvalidated, "Regenerator denied");
     require(!processedInspections[inspectionId], "Inspection results already submitted");
 
     processedInspections[inspectionId] = true;
+
+    _pendingInspection(addr, false);
 
     uint256 totalInspections;
 
@@ -548,6 +550,8 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
     // Mark as impact regenerator.
     if (!impactRegenerators[addr]) {
       impactRegenerators[addr] = true;
+      // The first valid inspection verifies the regeneration area.
+      verifiedArea += regenerator.totalArea;
       uint256 era = poolCurrentEra();
       newCertificationRegenerators[era]++;
     }
@@ -573,7 +577,8 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
 
   /**
    * @dev Private function to decrement the global `regenerationArea` when a regenerator's
-   * area is removed (due to invalidation).
+   * area is removed (due to invalidation). The area of a regenerator with valid inspections is
+   * also removed from `verifiedArea`.
    * @param addr The regenerator's wallet address whose area is to be decremented.
    *
    * Requirements:
@@ -581,7 +586,11 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
    * - The `totalArea` of the regenerator must be accurately reflected in `regenerationArea`.
    */
   function _decrementArea(address addr) private {
-    regenerationArea -= regenerators[addr].totalArea;
+    uint256 totalArea = regenerators[addr].totalArea;
+
+    regenerationArea -= totalArea;
+
+    if (impactRegenerators[addr]) verifiedArea -= totalArea;
   }
 
   // --- Migration functions ---
@@ -619,6 +628,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
    * @notice Imports the regenerator counters of the previous deployment.
    * @param _totalCertifiedRegenerators Total certified regenerators.
    * @param _regenerationArea Total regeneration area.
+   * @param _verifiedArea Area of the regenerators with at least one valid inspection that were not denied.
    * @param eras Eras with new certifications.
    * @param newCertifications New certified regenerators of each era.
    * @param inspectionIds Inspections already processed.
@@ -626,6 +636,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
   function migrateRegeneratorsTotals(
     uint256 _totalCertifiedRegenerators,
     uint256 _regenerationArea,
+    uint256 _verifiedArea,
     uint256[] calldata eras,
     uint256[] calldata newCertifications,
     uint64[] calldata inspectionIds
@@ -634,6 +645,7 @@ contract RegeneratorRules is Callable, ReentrancyGuard, Migratable {
 
     totalCertifiedRegenerators = _totalCertifiedRegenerators;
     regenerationArea = _regenerationArea;
+    verifiedArea = _verifiedArea;
     for (uint256 i = 0; i < eras.length; i++) newCertificationRegenerators[eras[i]] = newCertifications[i];
     for (uint256 i = 0; i < inspectionIds.length; i++) processedInspections[inspectionIds[i]] = true;
   }
