@@ -10,6 +10,7 @@ import { IValidationRules } from "./interfaces/IValidationRules.sol";
 import { Researcher, Research, Pool, CalculatorItem, EvaluationMethod, Penalty, ContractsDependency } from "./types/ResearcherTypes.sol";
 import { CommunityTypes } from "./types/CommunityTypes.sol";
 import { Callable } from "./shared/Callable.sol";
+import { Migratable } from "./shared/Migratable.sol";
 
 /**
  * @title ResearcherRules
@@ -22,7 +23,7 @@ import { Callable } from "./shared/Callable.sol";
  * for general user management, `ResearcherPool` for reward distribution, `VoteRules` for voting
  * eligibility, and `ValidationRules` for research validation processes.
  */
-contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
+contract ResearcherRules is Callable, Invitable, ReentrancyGuard, Migratable {
   // --- Constants ---
 
   /// @notice Maximum users count allowed for this UserType.
@@ -134,6 +135,9 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
 
   /// @notice Tracks which validator has voted on which research to prevent duplicate votes.
   mapping(uint64 => mapping(address => bool)) private hasVotedOnResearch;
+
+  /// @notice Tracks validation points already claimed. Mapping: research id => voter => claimed.
+  mapping(uint64 => mapping(address => bool)) public validationPointClaimed;
 
   // --- Constructor ---
 
@@ -249,6 +253,8 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
 
     researcherPool.addLevel(msg.sender, 1, id);
 
+    emit ResearcherLevelIncreased(msg.sender, researcher.pool.level, block.number);
+
     // --- Event Emission ---
     emit ResearchPublished(id, msg.sender, block.number);
   }
@@ -301,9 +307,22 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
       }
     }
     validationRules.updateValidatorLastVoteBlock(msg.sender);
-    validationRules.addValidationPoint(msg.sender);
 
     emit ResearchValidation(msg.sender, research.id, justification);
+  }
+
+  /**
+   * @notice Grants one validation point to a voter whose vote helped invalidate a research.
+   * @dev Points are claimed after the invalidation, so only votes on invalidated researches are rewarded.
+   * @param id The invalidated research id.
+   */
+  function claimValidationPoint(uint64 id) external nonReentrant {
+    require(hasVotedOnResearch[id][msg.sender], "No vote");
+    require(researchPenalized[id], "Research not invalidated");
+    require(!validationPointClaimed[id][msg.sender], "Point already claimed");
+
+    validationPointClaimed[id][msg.sender] = true;
+    validationRules.addValidationPoint(msg.sender);
   }
 
   /**
@@ -337,6 +356,8 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
     calculatorItemsCount++;
     researchers[msg.sender].lastCalculatorItemAt = block.number;
     researchers[msg.sender].publishedItems++;
+
+    emit CalculatorItemAdded(id, msg.sender, item, block.number);
   }
 
   /**
@@ -362,6 +383,8 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
     evaluationMethods[id] = EvaluationMethod(id, msg.sender, title, research, projectURL, block.number);
     evaluationMethodsCount++;
     researchers[msg.sender].canPublishMethod = false;
+
+    emit EvaluationMethodAdded(id, msg.sender, title, block.number);
   }
 
   /**
@@ -381,6 +404,8 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
     researcher.pool.currentEra++;
 
     researcherPool.withdraw(msg.sender, currentEra);
+
+    emit ResearcherWithdrawalInitiated(msg.sender, currentEra, block.number);
   }
 
   // --- MustBeAllowedCaller functions ---
@@ -445,7 +470,8 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
     research.invalidatedAt = block.number;
     researches[research.id] = research;
     researchers[research.createdBy].pool.level -= RESOURCE_LEVEL;
-    totalActiveLevels--;
+    // Denied users' levels were already removed from totalActiveLevels.
+    if (!communityRules.isDenied(research.createdBy)) totalActiveLevels--;
 
     researcherPool.removePoolLevels(research.createdBy, false);
   }
@@ -463,6 +489,52 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
     return block.number > lastActionBlock + timeBetweenWorks;
   }
 
+  // --- Migration functions ---
+
+  /**
+   * @notice Imports researchers of the previous deployment.
+   * @param _researchers Researchers data.
+   */
+  function migrateResearchers(Researcher[] calldata _researchers) external onlyMigration {
+    for (uint256 i = 0; i < _researchers.length; i++) {
+      researchers[_researchers[i].researcherWallet] = _researchers[i];
+      researchersAddress[_researchers[i].id] = _researchers[i].researcherWallet;
+    }
+  }
+
+  /**
+   * @notice Imports researches, calculator items and evaluation methods of the previous deployment.
+   * @dev Researches must be imported in id order, so the researchers history keeps the original order.
+   * @param _researches Researches data.
+   * @param items Calculator items data.
+   * @param methods Evaluation methods data.
+   */
+  function migrateResearches(
+    Research[] calldata _researches,
+    CalculatorItem[] calldata items,
+    EvaluationMethod[] calldata methods
+  ) external onlyMigration {
+    for (uint256 i = 0; i < _researches.length; i++) {
+      researches[_researches[i].id] = _researches[i];
+      researchesIds[_researches[i].createdBy].push(_researches[i].id);
+    }
+    for (uint256 i = 0; i < items.length; i++) calculatorItems[items[i].id] = items[i];
+    for (uint256 i = 0; i < methods.length; i++) evaluationMethods[methods[i].id] = methods[i];
+  }
+
+  /**
+   * @notice Imports the researcher counters of the previous deployment.
+   * @param counters researchesCount, researchesTotalCount, calculatorItemsCount, evaluationMethodsCount
+   * and totalActiveLevels.
+   */
+  function migrateResearchersTotals(uint256[5] calldata counters) external onlyMigration {
+    researchesCount = uint64(counters[0]);
+    researchesTotalCount = uint64(counters[1]);
+    calculatorItemsCount = uint64(counters[2]);
+    evaluationMethodsCount = uint64(counters[3]);
+    totalActiveLevels = counters[4];
+  }
+
   // --- View Functions ---
 
   /**
@@ -474,7 +546,8 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
   function canSendInvite(address addr) public view returns (bool) {
     Researcher memory researcher = getResearcher(addr);
 
-    if (researcher.id <= 0) return false;
+    // A researcher needs at least one valid research to invite.
+    if (researcher.id <= 0 || researcher.pool.level == 0) return false;
 
     return canInvite(totalActiveLevels, communityRules.userTypesCount(USER_TYPE), researcher.pool.level);
   }
@@ -583,4 +656,35 @@ contract ResearcherRules is Callable, Invitable, ReentrancyGuard {
    * @param justification A brief justification for the invalidation.
    */
   event ResearchInvalidated(uint256 indexed researchId, address indexed invalidatedBy, string justification);
+
+  /// @notice Emitted when a researcher's pool level increases.
+  /// @param researcherAddress The address of the researcher.
+  /// @param newLevel The new pool level of the researcher.
+  /// @param blockNumber The block number of the increase.
+  event ResearcherLevelIncreased(address indexed researcherAddress, uint256 newLevel, uint256 blockNumber);
+
+  /// @notice Emitted when a researcher initiates a withdrawal.
+  /// @param researcherAddress The address of the researcher.
+  /// @param era The era being withdrawn.
+  /// @param blockNumber The block number of the withdrawal.
+  event ResearcherWithdrawalInitiated(address indexed researcherAddress, uint256 indexed era, uint256 blockNumber);
+
+  /// @notice Emitted when a calculator item is published.
+  /// @param itemId The id of the calculator item.
+  /// @param researcherAddress The address of the researcher.
+  /// @param item The item name.
+  /// @param blockNumber The block number of the publication.
+  event CalculatorItemAdded(uint64 indexed itemId, address indexed researcherAddress, string item, uint256 blockNumber);
+
+  /// @notice Emitted when an evaluation method is published.
+  /// @param methodId The id of the evaluation method.
+  /// @param researcherAddress The address of the researcher.
+  /// @param title The method title.
+  /// @param blockNumber The block number of the publication.
+  event EvaluationMethodAdded(
+    uint64 indexed methodId,
+    address indexed researcherAddress,
+    string title,
+    uint256 blockNumber
+  );
 }

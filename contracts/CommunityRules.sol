@@ -3,6 +3,7 @@ pragma solidity 0.8.27;
 
 import { CommunityTypes } from "./types/CommunityTypes.sol";
 import { Callable } from "./shared/Callable.sol";
+import { Migratable } from "./shared/Migratable.sol";
 
 /**
  * @title CommunityRules
@@ -12,7 +13,7 @@ import { Callable } from "./shared/Callable.sol";
  * @dev Inherits from `Ownable` for deploy setup and `Callable` for restricting access to sensitive functions
  * to whitelisted addresses. It defines critical parameters and logic for user onboarding and community governance.
  */
-contract CommunityRules is Callable {
+contract CommunityRules is Callable, Migratable {
   // --- Constants ---
 
   /// @notice Minimum number of users allowed for a specific type before proportionality rules apply.
@@ -20,9 +21,6 @@ contract CommunityRules is Callable {
 
   /// @notice The maximum allowed amount of invalidated invited users.
   uint16 private constant MAX_INVITER_PENALTIES = 5;
-
-  /// @notice The number of blocks an invitation is delayed for Supporters.
-  uint32 public constant SUPPORTER_INVITATION_DELAY_BLOCKS = 150;
 
   /// @notice The number of blocks an invitation is delayed for voter-type users.
   uint32 public constant VOTER_INVITATION_DELAY_BLOCKS = 100000;
@@ -93,6 +91,9 @@ contract CommunityRules is Callable {
   /// @notice The address of the `InvitationRules` contract.
   address public validationRulesAddress;
 
+  /// @notice The address of the `SupporterRules` contract.
+  address public supporterRulesAddress;
+
   // --- Constructor ---
 
   /**
@@ -113,13 +114,7 @@ contract CommunityRules is Callable {
     uint8 contributorProportionality
   ) {
     // Initialize settings for all relevant UserTypes
-    userTypeSettings[CommunityTypes.UserType.SUPPORTER] = CommunityTypes.UserTypeSetting(
-      0,
-      false,
-      false,
-      SUPPORTER_INVITATION_DELAY_BLOCKS,
-      false
-    );
+    userTypeSettings[CommunityTypes.UserType.SUPPORTER] = CommunityTypes.UserTypeSetting(0, false, false, 0, false);
     userTypeSettings[CommunityTypes.UserType.REGENERATOR] = CommunityTypes.UserTypeSetting(0, false, true, 0, false);
     userTypeSettings[CommunityTypes.UserType.INSPECTOR] = CommunityTypes.UserTypeSetting(
       inspectorProportionality,
@@ -165,10 +160,16 @@ contract CommunityRules is Callable {
    * This function must be called only once after the contract deploy and ownership must be renounced.
    * @param _invitationRulesAddress Address of InvitationRules.
    * @param _validationRulesAddress Address of ValidationRules.
+   * @param _supporterRulesAddress Address of SupporterRules.
    */
-  function setContractCall(address _invitationRulesAddress, address _validationRulesAddress) external onlyOwner {
+  function setContractCall(
+    address _invitationRulesAddress,
+    address _validationRulesAddress,
+    address _supporterRulesAddress
+  ) external onlyOwner {
     invitationRulesAddress = _invitationRulesAddress;
     validationRulesAddress = _validationRulesAddress;
+    supporterRulesAddress = _supporterRulesAddress;
   }
 
   // --- Public functions (State Modifying) ---
@@ -294,6 +295,38 @@ contract CommunityRules is Callable {
   }
 
   /**
+   * @notice Records the inviter declared by a new Supporter at registration.
+   * @dev This function is intended to be called by an allowed caller, the Supporter Rules, right before the
+   * registration of the supporter. Supporter invitations are never sent on-chain by the inviter: the new
+   * supporter declares who invited them, so no transaction ordered before the registration can bind another
+   * inviter to the account. An address invited to another user type cannot register as a Supporter.
+   *
+   * Requirements:
+   * - The address must not be registered.
+   * - The address must not have an invitation.
+   * - The declared inviter, when not the zero address, must be a registered Supporter.
+   * @param invited The address registering as a Supporter.
+   * @param inviter The declared inviter, or the zero address for no inviter.
+   */
+  function setSupporterInviter(
+    address invited,
+    address inviter
+  ) external mustBeAllowedCaller mustBeContractCall(supporterRulesAddress) {
+    require(users[invited] == CommunityTypes.UserType.UNDEFINED, "Already registered");
+    require(invitations[invited].invited == address(0), "Already invited");
+    require(
+      inviter == address(0) || users[inviter] == CommunityTypes.UserType.SUPPORTER,
+      "Inviter must be a supporter"
+    );
+
+    if (inviter == address(0)) return;
+
+    invitations[invited] = CommunityTypes.Invitation(invited, inviter, CommunityTypes.UserType.SUPPORTER, block.number);
+
+    emit InvitationAdded(inviter, invited, CommunityTypes.UserType.SUPPORTER);
+  }
+
+  /**
    * @notice Attempts to add an invitation for a new user.
    * @dev This function is intended to be called by an allowed caller, the Invitation Rules.
    * It records an invitation for a specific user to register as a certain user type.
@@ -311,6 +344,7 @@ contract CommunityRules is Callable {
     require(invitations[invited].invited == address(0), "Already invited");
     require(users[invited] == CommunityTypes.UserType.UNDEFINED, "Already registered");
     require(userType != CommunityTypes.UserType.UNDEFINED, "Invalid user type for invitation");
+    require(userType != CommunityTypes.UserType.SUPPORTER, "Supporters declare their inviter");
 
     invitations[invited] = CommunityTypes.Invitation(invited, inviter, userType, block.number);
 
@@ -366,6 +400,7 @@ contract CommunityRules is Callable {
 
   /**
    * @dev Checks if registration for a specific user type is allowed based on proportionality rules.
+   * For non-direct proportionality, the vacancies are the minimum quantity plus one for every `proportionality` regenerators.
    * @param userType The `UserType` for which registration is being checked.
    * @return bool True if registration is allowed according to proportionality, false otherwise.
    */
@@ -383,19 +418,56 @@ contract CommunityRules is Callable {
     // Apply direct multiplication proportionality.
     if (setting.directProportionalityRegistration) return registeredUserTypeCount < regeneratorsCount * proportionality;
 
-    return registeredUserTypeCount <= regeneratorsCount / proportionality;
+    return registeredUserTypeCount < MINIMUM_REGISTERED_USERS_QUANTITY + regeneratorsCount / proportionality;
+  }
+
+  // --- Migration functions ---
+
+  /**
+   * @notice Imports users and invitations of the previous deployment.
+   * @param addresses User addresses.
+   * @param userTypes UserType of each user.
+   * @param _invitations Invitations, keyed by the invited address.
+   */
+  function migrateUsers(
+    address[] calldata addresses,
+    CommunityTypes.UserType[] calldata userTypes,
+    CommunityTypes.Invitation[] calldata _invitations
+  ) external onlyMigration {
+    require(addresses.length == userTypes.length, "Invalid length");
+
+    for (uint256 i = 0; i < addresses.length; i++) users[addresses[i]] = userTypes[i];
+    for (uint256 i = 0; i < _invitations.length; i++) invitations[_invitations[i].invited] = _invitations[i];
+  }
+
+  /**
+   * @notice Imports the user counters of the previous deployment.
+   * @param _usersCount Total registered users.
+   * @param typesCount Active users of each UserType, indexed by UserType.
+   * @param typesTotalCount Registered users of each UserType, indexed by UserType.
+   */
+  function migrateUsersCount(
+    uint64 _usersCount,
+    uint64[8] calldata typesCount,
+    uint64[8] calldata typesTotalCount
+  ) external onlyMigration {
+    usersCount = _usersCount;
+
+    for (uint8 i = 0; i < 8; i++) {
+      userTypesCount[CommunityTypes.UserType(i)] = typesCount[i];
+      userTypesTotalCount[CommunityTypes.UserType(i)] = typesTotalCount[i];
+    }
   }
 
   // --- View functions ---
 
   /**
    * @notice Returns the total count of users currently classified as voters.
-   * @dev Sums the active counts of Activist, Contributor, Developer, and Researcher user types.
+   * @dev Sums the active counts of Contributor, Developer, and Researcher user types.
    * @return uint256 The total number of voters.
    */
   function votersCount() public view returns (uint256) {
     return
-      userTypesCount[CommunityTypes.UserType.ACTIVIST] +
       userTypesCount[CommunityTypes.UserType.CONTRIBUTOR] +
       userTypesCount[CommunityTypes.UserType.DEVELOPER] +
       userTypesCount[CommunityTypes.UserType.RESEARCHER];

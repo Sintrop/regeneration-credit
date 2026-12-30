@@ -1,0 +1,384 @@
+{
+  "description": "Differences between the v1 snapshot and the v2 deployment that are expected. scripts/migration/verify.js fails on any other difference and on any of these that does not show up.",
+  "snapshot": "snapshots/v1-3831863",
+  "differences": [
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x782bd7AEC7d0BF9dE8563A073d24Bf8E0010D74D:{SupporterRules}",
+      "v1": "234000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x10584a75402fBbB9D2b9239078f8C94fFDed5E1e:{SupporterRules}",
+      "v1": "9000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xc07f7bacB76A2de1ab9254E0325780AD4EEAe3D1:{SupporterRules}",
+      "v1": "98000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x2E14e148e5AE3b2670aD9186565B7a01e9910595:{SupporterRules}",
+      "v1": "9000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xc38eF1d3b5915c22CFe9Ec3FC11F953EE4751768:{SupporterRules}",
+      "v1": "95000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x747A3AD2c10EF53dDFc12BB4c32FD9AD038c7a7B:{SupporterRules}",
+      "v1": "90000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x47C451020636999B2037c5bDe6A05C159c03BdF2:{SupporterRules}",
+      "v1": "45000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x02495CE077A2BE5678463B796a3d9989Ab618db0:{SupporterRules}",
+      "v1": "2000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x6bF341EE6e6B2a750c75f852Da0d0e244fD83836:{SupporterRules}",
+      "v1": "90000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x996dAE2024cF7Ff33bA21444d492CBa10458144C:{SupporterRules}",
+      "v1": "95000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xdBd61d731Cf4DB3AEA5993Af0Ae25f5f19Ed8aDB:{SupporterRules}",
+      "v1": "33640000000000012582912",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0x179420A07A1fa993c393778aB9F8c500dA46D4E8:{SupporterRules}",
+      "v1": "3000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "RegenerationCredit.mappings.allowance.0xCE1622e8B8C4f190738AAecA91cDFb2E0A312778:{SupporterRules}",
+      "v1": "9000000000000000000",
+      "v2": null,
+      "reason": "Allowances are not migrated: the spender is the v1 SupporterRules, replaced by a new address."
+    },
+    {
+      "path": "CommunityRules.scalars.SUPPORTER_INVITATION_DELAY_BLOCKS",
+      "v1": "150",
+      "v2": null,
+      "reason": "Supporters are no longer invited: the constant was removed."
+    },
+    {
+      "path": "CommunityRules.scalars.votersCount",
+      "v1": "13",
+      "v2": "8",
+      "reason": "Activists are no longer voters."
+    },
+    {
+      "path": "CommunityRules.scalars.supporterRulesAddress",
+      "v1": null,
+      "v2": "{SupporterRules}",
+      "reason": "New address, allowed to set the inviter declared by a Supporter."
+    },
+    {
+      "path": "CommunityRules.mappings.getInvitation.0x5Fe1e82B92a72d6607977Bdd03175732d4DD123A",
+      "v1": {
+        "invited": "0x5Fe1e82B92a72d6607977Bdd03175732d4DD123A",
+        "inviter": "0xCdf465ABaA9d490d06AF46616b0b196104f90616",
+        "userType": "7",
+        "createdAtBlock": "3810966"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.getInvitation.0x996dAE2024cF7Ff33bA21444d492CBa10458144C",
+      "v1": {
+        "invited": "0x996dAE2024cF7Ff33bA21444d492CBa10458144C",
+        "inviter": "0xc07f7bacB76A2de1ab9254E0325780AD4EEAe3D1",
+        "userType": "7",
+        "createdAtBlock": "2669866"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.getInvitation.0x1b1aB3F479726b6BAfb939bd33E1C4f22A7d32Ff",
+      "v1": {
+        "invited": "0x1b1aB3F479726b6BAfb939bd33E1C4f22A7d32Ff",
+        "inviter": "0xCdf465ABaA9d490d06AF46616b0b196104f90616",
+        "userType": "7",
+        "createdAtBlock": "3811127"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.getInvitation.0x236f7Dc8Df0612F5b5337903f9041869092F04F7",
+      "v1": {
+        "invited": "0x236f7Dc8Df0612F5b5337903f9041869092F04F7",
+        "inviter": "0x3A5480EfDB7407FBa41c62769d093C01d734c657",
+        "userType": "7",
+        "createdAtBlock": "1510997"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.getUserTypeSettings.7",
+      "v1": {
+        "proportionalityOnRegister": "0",
+        "directProportionalityRegistration": false,
+        "needInvitationOnRegister": false,
+        "invitationDelayBlocks": "150",
+        "isVoter": false
+      },
+      "v2": null,
+      "reason": "Supporters are no longer invited, so they have no invitation delay."
+    },
+    {
+      "path": "CommunityRules.mappings.invitations.0x5Fe1e82B92a72d6607977Bdd03175732d4DD123A",
+      "v1": {
+        "invited": "0x5Fe1e82B92a72d6607977Bdd03175732d4DD123A",
+        "inviter": "0xCdf465ABaA9d490d06AF46616b0b196104f90616",
+        "userType": "7",
+        "createdAtBlock": "3810966"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.invitations.0x996dAE2024cF7Ff33bA21444d492CBa10458144C",
+      "v1": {
+        "invited": "0x996dAE2024cF7Ff33bA21444d492CBa10458144C",
+        "inviter": "0xc07f7bacB76A2de1ab9254E0325780AD4EEAe3D1",
+        "userType": "7",
+        "createdAtBlock": "2669866"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.invitations.0x1b1aB3F479726b6BAfb939bd33E1C4f22A7d32Ff",
+      "v1": {
+        "invited": "0x1b1aB3F479726b6BAfb939bd33E1C4f22A7d32Ff",
+        "inviter": "0xCdf465ABaA9d490d06AF46616b0b196104f90616",
+        "userType": "7",
+        "createdAtBlock": "3811127"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.invitations.0x236f7Dc8Df0612F5b5337903f9041869092F04F7",
+      "v1": {
+        "invited": "0x236f7Dc8Df0612F5b5337903f9041869092F04F7",
+        "inviter": "0x3A5480EfDB7407FBa41c62769d093C01d734c657",
+        "userType": "7",
+        "createdAtBlock": "1510997"
+      },
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "CommunityRules.mappings.userTypeSettings.7",
+      "v1": {
+        "proportionalityOnRegister": "0",
+        "directProportionalityRegistration": false,
+        "needInvitationOnRegister": false,
+        "invitationDelayBlocks": "150",
+        "isVoter": false
+      },
+      "v2": null,
+      "reason": "Supporters are no longer invited, so they have no invitation delay."
+    },
+    {
+      "path": "ContributorRules.mappings.canSendInvite.0xc78865800f470257ce3b6E7f4D24E4f665cE7C00",
+      "v1": true,
+      "v2": null,
+      "reason": "Level 0 user: inviting requires at least one valid work."
+    },
+    {
+      "path": "InvitationRules.mappings.canBeInviteds.7",
+      "v1": "7",
+      "v2": null,
+      "reason": "Supporter invitations are not migrated: Supporters declare their inviter at registration."
+    },
+    {
+      "path": "RegenerationCreditImpact.scalars.areaPerToken",
+      "v1": "9600072220101040",
+      "v2": "8302148029831515",
+      "reason": "The area impact only counts regenerators with at least one valid inspection."
+    },
+    {
+      "path": "RegenerationCreditImpact.scalars.totalAreaImpact",
+      "v1": "1818780",
+      "v2": "1572882",
+      "reason": "The area impact only counts regenerators with at least one valid inspection."
+    },
+    {
+      "path": "RegenerationIndexRules.mappings.getCategoryRegenerationIndexDescription.1",
+      "v1": [
+        {
+          "regenerationIndexId": "1",
+          "description": "trees >= 50000"
+        },
+        {
+          "regenerationIndexId": "2",
+          "description": "trees >= 25000 && trees < 50000"
+        },
+        {
+          "regenerationIndexId": "3",
+          "description": "trees >= 12500 && trees < 25000"
+        },
+        {
+          "regenerationIndexId": "4",
+          "description": "trees >= 6250 && trees < 12500"
+        },
+        {
+          "regenerationIndexId": "5",
+          "description": "trees >= 3125 && trees < 6250"
+        },
+        {
+          "regenerationIndexId": "6",
+          "description": "trees >= 20 && trees < 3125"
+        },
+        {
+          "regenerationIndexId": "7",
+          "description": "trees < 20"
+        }
+      ],
+      "v2": [
+        {
+          "regenerationIndexId": "1",
+          "description": "trees >= 50000"
+        },
+        {
+          "regenerationIndexId": "2",
+          "description": "trees >= 25000 && trees < 50000"
+        },
+        {
+          "regenerationIndexId": "3",
+          "description": "trees >= 12500 && trees < 25000"
+        },
+        {
+          "regenerationIndexId": "4",
+          "description": "trees >= 6250 && trees < 12500"
+        },
+        {
+          "regenerationIndexId": "5",
+          "description": "trees >= 3125 && trees < 6250"
+        },
+        {
+          "regenerationIndexId": "6",
+          "description": "trees >= 30 && trees < 3125"
+        },
+        {
+          "regenerationIndexId": "7",
+          "description": "trees < 30"
+        }
+      ],
+      "reason": "New thresholds of the regeneration index."
+    },
+    {
+      "path": "RegenerationIndexRules.mappings.getCategoryRegenerationIndexDescription.2",
+      "v1": [
+        {
+          "regenerationIndexId": "1",
+          "description": "Biodiversity >= 160"
+        },
+        {
+          "regenerationIndexId": "2",
+          "description": "Biodiversity >= 80 && Biodiversity < 160"
+        },
+        {
+          "regenerationIndexId": "3",
+          "description": "Biodiversity >= 40 && Biodiversity < 80"
+        },
+        {
+          "regenerationIndexId": "4",
+          "description": "Biodiversity >= 20 && Biodiversity < 40"
+        },
+        {
+          "regenerationIndexId": "5",
+          "description": "Biodiversity >= 10 && Biodiversity < 20"
+        },
+        {
+          "regenerationIndexId": "6",
+          "description": "Biodiversity >= 5 && Biodiversity < 10"
+        },
+        {
+          "regenerationIndexId": "7",
+          "description": "Biodiversity < 5"
+        }
+      ],
+      "v2": [
+        {
+          "regenerationIndexId": "1",
+          "description": "Biodiversity >= 160"
+        },
+        {
+          "regenerationIndexId": "2",
+          "description": "Biodiversity >= 120 && Biodiversity < 160"
+        },
+        {
+          "regenerationIndexId": "3",
+          "description": "Biodiversity >= 80 && Biodiversity < 120"
+        },
+        {
+          "regenerationIndexId": "4",
+          "description": "Biodiversity >= 40 && Biodiversity < 80"
+        },
+        {
+          "regenerationIndexId": "5",
+          "description": "Biodiversity >= 20 && Biodiversity < 40"
+        },
+        {
+          "regenerationIndexId": "6",
+          "description": "Biodiversity >= 10 && Biodiversity < 20"
+        },
+        {
+          "regenerationIndexId": "7",
+          "description": "Biodiversity < 10"
+        }
+      ],
+      "reason": "New thresholds of the regeneration index."
+    },
+    {
+      "path": "RegeneratorRules.scalars.verifiedArea",
+      "v1": null,
+      "v2": "1572882",
+      "reason": "New counter: area of the regenerators with at least one valid inspection that were not denied."
+    },
+    {
+      "path": "ValidationRules.scalars.votesToInvalidate",
+      "v1": "5",
+      "v2": "3",
+      "reason": "Activists are no longer voters and the minimum is 3 votes."
+    },
+    {
+      "path": "VoteRules.mappings.canVote.0xc78865800f470257ce3b6E7f4D24E4f665cE7C00",
+      "v1": true,
+      "v2": null,
+      "reason": "Level 0 user: voting requires at least one valid work."
+    }
+  ]
+}

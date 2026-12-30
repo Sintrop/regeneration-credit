@@ -9,6 +9,7 @@ import { IDeveloperRules } from "./interfaces/IDeveloperRules.sol";
 import { IActivistRules } from "./interfaces/IActivistRules.sol";
 import { IContributorRules } from "./interfaces/IContributorRules.sol";
 import { CommunityTypes } from "./types/CommunityTypes.sol";
+import { Migratable } from "./shared/Migratable.sol";
 
 /**
  * @title InvitationRules
@@ -16,7 +17,7 @@ import { CommunityTypes } from "./types/CommunityTypes.sol";
  * @dev Manages the logic to allow users to invite others to the community.
  * @notice This contract manages the rules and logic for users to invite others into the community.
  */
-contract InvitationRules is Ownable, ReentrancyGuard {
+contract InvitationRules is Ownable, ReentrancyGuard, Migratable {
   // --- Constants ---
 
   /// @notice The maximum allowed amount of invalidated invited users.
@@ -83,7 +84,6 @@ contract InvitationRules is Ownable, ReentrancyGuard {
     canBeInviteds[CommunityTypes.UserType.DEVELOPER] = CommunityTypes.UserType.DEVELOPER;
     canBeInviteds[CommunityTypes.UserType.RESEARCHER] = CommunityTypes.UserType.RESEARCHER;
     canBeInviteds[CommunityTypes.UserType.CONTRIBUTOR] = CommunityTypes.UserType.CONTRIBUTOR;
-    canBeInviteds[CommunityTypes.UserType.SUPPORTER] = CommunityTypes.UserType.SUPPORTER;
   }
 
   // --- Public functions ---
@@ -167,8 +167,6 @@ contract InvitationRules is Ownable, ReentrancyGuard {
       return developerRules.canSendInvite(msg.sender);
     } else if (userType == CommunityTypes.UserType.RESEARCHER) {
       return researcherRules.canSendInvite(msg.sender);
-    } else if (userType == CommunityTypes.UserType.SUPPORTER) {
-      return true;
     } else {
       return false;
     }
@@ -176,13 +174,18 @@ contract InvitationRules is Ownable, ReentrancyGuard {
 
   /**
    * @dev Calculates if the user has reached the general invitation delay based on their user type.
+   * A user who has never invited counts the delay from the block in which they were invited, so new
+   * accounts cannot invite right after registering.
    * @param userType The user type of the inviter.
    * @return bool True if the user waited the delay blocks, false otherwise.
    */
   function _invitationDelayReached(CommunityTypes.UserType userType) private view returns (bool) {
     uint32 delayBlocks = communityRules.getUserTypeSettings(userType).invitationDelayBlocks;
+    uint256 lastInviteBlock = lastInviteBlocks[msg.sender];
 
-    return _hasInvitationDelayPassed(lastInviteBlocks[msg.sender], delayBlocks);
+    if (lastInviteBlock == 0) lastInviteBlock = communityRules.getInvitation(msg.sender).createdAtBlock;
+
+    return _hasInvitationDelayPassed(lastInviteBlock, delayBlocks);
   }
 
   /**
@@ -201,6 +204,27 @@ contract InvitationRules is Ownable, ReentrancyGuard {
    */
   function _hasInvitationDelayPassed(uint256 lastInviteBlock, uint32 delayBlocks) private view returns (bool) {
     return lastInviteBlock == 0 || block.number - lastInviteBlock >= delayBlocks;
+  }
+
+  // --- Migration functions ---
+
+  /**
+   * @notice Imports the last invitation blocks of the previous deployment.
+   * @param inviters Inviter addresses.
+   * @param inviteBlocks Block of the last invitation of each inviter.
+   * @param activistInviteBlocks Block of the last regenerator or inspector invitation of each inviter.
+   */
+  function migrateInviteBlocks(
+    address[] calldata inviters,
+    uint256[] calldata inviteBlocks,
+    uint256[] calldata activistInviteBlocks
+  ) external onlyMigration {
+    require(inviters.length == inviteBlocks.length && inviters.length == activistInviteBlocks.length, "Invalid length");
+
+    for (uint256 i = 0; i < inviters.length; i++) {
+      lastInviteBlocks[inviters[i]] = inviteBlocks[i];
+      lastInviteActivist[inviters[i]] = activistInviteBlocks[i];
+    }
   }
 
   // --- Deploy functions ---

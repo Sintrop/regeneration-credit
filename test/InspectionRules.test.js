@@ -109,14 +109,20 @@ describe("InspectionRules", () => {
 
   const addResearcher = async (name, from) => {
     await researcherRules.connect(from).addResearcher(name, "photoURL");
+    // A voter needs at least one valid work.
+    await researcherRules.connect(from).addResearch("title", "thesis", "file");
   };
 
   const addDeveloper = async (name, from) => {
     await developerRules.connect(from).addDeveloper(name, "photoURL");
+    // A voter needs at least one valid work.
+    await developerRules.connect(from).addReport("description", "report");
   };
 
   const addContributor = async (name, from) => {
     await contributorRules.connect(from).addContributor(name, "photoURL");
+    // A voter needs at least one valid work.
+    await contributorRules.connect(from).addContribution("description", "report");
   };
 
   const addInvitation = async (inviter, invited, userType, from) => {
@@ -205,13 +211,16 @@ describe("InspectionRules", () => {
       sintropArgs.securityBlocksToValidation_
     );
 
-    await communityRules.setContractCall(owner, validationRules.target);
+    await communityRules.setContractCall(owner, validationRules.target, ethers.ZeroAddress);
     await activistRules.setContractCall(instance.target, validationRules.target);
     await regeneratorRules.setContractCall(instance.target, validationRules.target);
     await inspectorRules.setContractCall(instance.target);
     await activistPool.setContractCall(activistRules.target);
     await inspectorPool.setContractCall(inspectorRules.target);
     await regeneratorPool.setContractCall(regeneratorRules.target);
+    await researcherPool.setContractCall(researcherRules.target);
+    await developerPool.setContractCall(developerRules.target);
+    await contributorPool.setContractCall(contributorRules.target);
 
     const inspectionRulesDependencies = {
       communityRulesAddress: communityRules.target,
@@ -448,6 +457,76 @@ describe("InspectionRules", () => {
       });
     });
 
+    context("when the regenerator has an accepted inspection not realized yet", () => {
+      beforeEach(async () => {
+        await requestInspection(regeneratorAddress);
+        await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+        await acceptInspection(1, inspectorAddress);
+      });
+
+      it("should keep regenerator pendingInspection as true", async () => {
+        const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+        expect(regenerator.pendingInspection).to.equal(true);
+      });
+
+      it("should not allow a new request", async () => {
+        await expect(requestInspection(regeneratorAddress)).to.be.revertedWith("Request OPEN");
+      });
+
+      context("when the accepted inspection expires", () => {
+        beforeEach(async () => {
+          await advanceBlock(sintropArgs.blocksToExpireAcceptedInspection);
+        });
+
+        it("should still not allow a new request", async () => {
+          await expect(requestInspection(regeneratorAddress)).to.be.revertedWith("Request OPEN");
+        });
+
+        it("should allow another inspector to accept and realize the same inspection", async () => {
+          await acceptInspection(1, inspector2Address);
+          await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspector2Address);
+
+          const inspection = await instance.getInspection(1);
+          const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+          expect(inspection.inspector).to.equal(inspector2Address.address);
+          expect(inspection.status).to.equal(STATUS.inspected);
+          expect(regenerator.pendingInspection).to.equal(false);
+          expect(regenerator.totalInspections).to.equal(1);
+        });
+      });
+
+      context("when the accepted inspection is realized", () => {
+        beforeEach(async () => {
+          await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+        });
+
+        it("should set regenerator pendingInspection to false", async () => {
+          const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+          expect(regenerator.pendingInspection).to.equal(false);
+        });
+
+        it("should allow a new request after timeBetweenInspections", async () => {
+          await advanceBlock(sintropArgs.timeBetweenInspections);
+          await requestInspection(regeneratorAddress);
+
+          expect(await instance.inspectionsTotalCount()).to.equal(2);
+        });
+      });
+
+      context("when the accepted inspection is realized with zero score", () => {
+        it("should set regenerator pendingInspection to false", async () => {
+          await realizeInspection(1, report, 0, 0, inspectorAddress);
+
+          const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+          expect(regenerator.pendingInspection).to.equal(false);
+        });
+      });
+    });
+
     context("with non regenerator", () => {
       context("when is not regenerator and try request inspection", () => {
         it("should return message error", async () => {
@@ -560,7 +639,7 @@ describe("InspectionRules", () => {
           });
 
           it("should return error message", async () => {
-            await expect(acceptInspection(5, inspectorAddress)).to.be.revertedWith("Only 3 giveUps allowed");
+            await expect(acceptInspection(5, inspectorAddress)).to.be.revertedWith("Maximum giveUps");
           });
         });
 
@@ -682,6 +761,26 @@ describe("InspectionRules", () => {
               });
             });
 
+            context("when have finished last inspection with zero score", () => {
+              beforeEach(async () => {
+                await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+                await realizeInspection(1, "", 0, 0, inspectorAddress);
+              });
+
+              it("should return error when try to accept another inspection before wait blocks", async () => {
+                await expect(acceptInspection(2, inspectorAddress)).to.be.revertedWith("Wait to accept");
+              });
+
+              it("should accept inspection with success after wait blocks", async () => {
+                await advanceBlock(sintropArgs.BLOCKS_TO_ACCEPT);
+                await acceptInspection(2, inspectorAddress);
+
+                const inspection = await instance.getInspection(2);
+
+                expect(inspection.status).to.equal(STATUS.accepted);
+              });
+            });
+
             context("when dont finished last inspection", () => {
               it("should return error message", async () => {
                 await expect(acceptInspection(2, inspectorAddress)).to.be.revertedWith("Already accepted");
@@ -718,7 +817,7 @@ describe("InspectionRules", () => {
           await requestInspection(regeneratorAddress);
           await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
 
-          await communityRules.setContractCall(owner, owner);
+          await communityRules.setContractCall(owner, owner, ethers.ZeroAddress);
 
           await denyUser(regeneratorAddress);
           await expect(acceptInspection(1, inspectorAddress)).to.be.revertedWith("Regenerator invalid");
@@ -741,7 +840,7 @@ describe("InspectionRules", () => {
       await addInvitation(owner, activist1Address, userTypes.Activist, owner);
       await addActivist("Activist 1", activist1Address);
 
-      await communityRules.setContractCall(activist1Address, validationRules.target);
+      await communityRules.setContractCall(activist1Address, validationRules.target, ethers.ZeroAddress);
       await addInvitation(activist1Address, regeneratorAddress, userTypes.Regenerator, activist1Address);
       await addInvitation(activist1Address, regenerator2Address, userTypes.Regenerator, activist1Address);
       await addInvitation(activist1Address, inspectorAddress, userTypes.Inspector, activist1Address);
@@ -870,6 +969,8 @@ describe("InspectionRules", () => {
                   });
 
                   context("when regenerator and inspector win minimum inspection", () => {
+                    let levelEra;
+
                     beforeEach(async () => {
                       await regeneratorRules.setContractCall(owner, owner);
                       await inspectorRules.setContractCall(owner, owner);
@@ -887,6 +988,8 @@ describe("InspectionRules", () => {
                       await inspectorRules.setContractCall(instance.target);
 
                       await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+                      // Era of the realization: the activist pool of the tests has short eras.
+                      levelEra = await activistPool.currentContractEra();
                     });
 
                     it("Activist must win 1 level", async () => {
@@ -896,7 +999,7 @@ describe("InspectionRules", () => {
                     });
 
                     it("Activist pool win 1 level to activist", async () => {
-                      const levels = await activistPool.eraLevels(4, activist1Address);
+                      const levels = await activistPool.eraLevels(levelEra, activist1Address);
 
                       expect(levels).to.equal(2);
                     });
@@ -1030,7 +1133,7 @@ describe("InspectionRules", () => {
                   context("when select REGENERATIVE_5", () => {
                     beforeEach(async () => {
                       const treesResultValue = 25001; // e.g., >= 25000
-                      const biodiversityResultValue = 81; // e.g., >= 80
+                      const biodiversityResultValue = 121; // e.g., >= 120
                       await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
                     });
 
@@ -1046,7 +1149,7 @@ describe("InspectionRules", () => {
 
                   context("when select REGENERATIVE_4", () => {
                     beforeEach(async () => {
-                      await realizeInspection(1, report, 12501, 41, inspectorAddress);
+                      await realizeInspection(1, report, 12501, 81, inspectorAddress);
                     });
                     it("should add 16 regenerationScore to inspection", async () => {
                       const inspection = await instance.getInspection(1);
@@ -1056,7 +1159,7 @@ describe("InspectionRules", () => {
 
                   context("when select REGENERATIVE_3", () => {
                     beforeEach(async () => {
-                      await realizeInspection(1, report, 6251, 21, inspectorAddress);
+                      await realizeInspection(1, report, 6251, 41, inspectorAddress);
                     });
                     it("should add 8 regenerationScore to inspection", async () => {
                       const inspection = await instance.getInspection(1);
@@ -1066,7 +1169,7 @@ describe("InspectionRules", () => {
 
                   context("when select REGENERATIVE_2", () => {
                     beforeEach(async () => {
-                      await realizeInspection(1, report, 3126, 11, inspectorAddress);
+                      await realizeInspection(1, report, 3126, 21, inspectorAddress);
                     });
                     it("should add 4 regenerationScore to inspection", async () => {
                       const inspection = await instance.getInspection(1);
@@ -1076,7 +1179,7 @@ describe("InspectionRules", () => {
 
                   context("when select REGENERATIVE_1", () => {
                     beforeEach(async () => {
-                      await realizeInspection(1, report, 21, 6, inspectorAddress);
+                      await realizeInspection(1, report, 31, 11, inspectorAddress);
                     });
                     it("should add 2 regenerationScore to inspection", async () => {
                       const inspection = await instance.getInspection(1);
@@ -1086,7 +1189,7 @@ describe("InspectionRules", () => {
 
                   context("when select NEUTRO", () => {
                     beforeEach(async () => {
-                      await realizeInspection(1, report, 19, 4, inspectorAddress);
+                      await realizeInspection(1, report, 29, 9, inspectorAddress);
                     });
                     it("should add 0 regenerationScore to inspection", async () => {
                       const inspection = await instance.getInspection(1);
@@ -1100,7 +1203,7 @@ describe("InspectionRules", () => {
 
           context("when is accepted by other inspector", () => {
             beforeEach(async () => {
-              await communityRules.setContractCall(owner, validationRules.target);
+              await communityRules.setContractCall(owner, validationRules.target, ethers.ZeroAddress);
 
               await addInvitation(owner, inspector2Address, userTypes.Inspector, owner);
               await addInspector("Inspector B", inspector2Address);
@@ -1143,6 +1246,248 @@ describe("InspectionRules", () => {
         ).to.be.revertedWith("Only inspectors");
       });
     });
+
+    context("when the regenerator is denied after the inspection is accepted", () => {
+      const regeneratorArea = 25000;
+      const regenerator2Area = 10000;
+
+      const denyByVotes = async (userAddress) => {
+        await validationRules.connect(user1Address).addUserValidation(userAddress, "justification");
+        await validationRules.connect(user2Address).addUserValidation(userAddress, "justification");
+        await validationRules.connect(user3Address).addUserValidation(userAddress, "justification");
+      };
+
+      beforeEach(async () => {
+        await communityRules.setContractCall(owner, validationRules.target, ethers.ZeroAddress);
+        await addInvitation(owner, user1Address, userTypes.Developer, owner);
+        await addInvitation(owner, user2Address, userTypes.Developer, owner);
+        await addInvitation(owner, user3Address, userTypes.Developer, owner);
+        await addDeveloper("User 1", user1Address);
+        await addDeveloper("User 2", user2Address);
+        await addDeveloper("User 3", user3Address);
+      });
+
+      context("when it is the first inspection of the regenerator", () => {
+        beforeEach(async () => {
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+
+          await denyByVotes(regeneratorAddress);
+        });
+
+        it("denies the regenerator and removes its declared area", async () => {
+          const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+          expect(await communityRules.isDenied(regeneratorAddress)).to.equal(true);
+          expect(regenerator.isFullyInvalidated).to.equal(true);
+          expect(await regeneratorRules.regenerationArea()).to.equal(0);
+          expect(await regeneratorRules.verifiedArea()).to.equal(0);
+        });
+
+        it("reverts the realization with a positive score", async () => {
+          await expect(
+            realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)
+          ).to.be.revertedWith("Regenerator invalid");
+        });
+
+        it("reverts the realization with a zero score", async () => {
+          await expect(realizeInspection(1, report, 0, 0, inspectorAddress)).to.be.revertedWith("Regenerator invalid");
+        });
+
+        context("after the reverted realization", () => {
+          beforeEach(async () => {
+            await expect(realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)).to
+              .be.reverted;
+          });
+
+          it("keeps the inspection accepted", async () => {
+            const inspection = await instance.getInspection(1);
+
+            expect(inspection.status).to.equal(STATUS.accepted);
+          });
+
+          it("does not add the area of the denied regenerator to the verified area", async () => {
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+          });
+
+          it("does not mark the denied regenerator as impact regenerator", async () => {
+            const era = await regeneratorRules.poolCurrentEra();
+
+            expect(await regeneratorRules.impactRegenerators(regeneratorAddress)).to.equal(false);
+            expect(await regeneratorRules.newCertificationRegenerators(era)).to.equal(0);
+          });
+
+          it("does not count the inspection for the regenerator nor for the inspector", async () => {
+            const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+            const inspector = await inspectorRules.getInspector(inspectorAddress);
+
+            expect(regenerator.totalInspections).to.equal(0);
+            expect(inspector.totalInspections).to.equal(0);
+          });
+
+          it("does not add trees and biodiversity to the era impact", async () => {
+            const era = await regeneratorRules.poolCurrentEra();
+            const impact = await instance.impactPerEra(era);
+
+            expect(impact.trees).to.equal(0);
+            expect(impact.biodiversity).to.equal(0);
+            expect(impact.realizedInspections).to.equal(0);
+          });
+
+          it("keeps reverting after the inspection expires", async () => {
+            await advanceBlock(sintropArgs.blocksToExpireAcceptedInspection);
+
+            await expect(
+              realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)
+            ).to.be.revertedWith("Inspection Expired");
+          });
+
+          it("does not let the denied regenerator request a new inspection", async () => {
+            await advanceBlock(sintropArgs.timeBetweenInspections);
+
+            await expect(requestInspection(regeneratorAddress)).to.be.revertedWith("Only regenerators");
+          });
+
+          it("keeps the give up the inspector received when accepting the inspection", async () => {
+            const inspector = await inspectorRules.getInspector(inspectorAddress);
+
+            expect(inspector.giveUps).to.equal(1);
+          });
+
+          context("when another regenerator requests an inspection", () => {
+            beforeEach(async () => {
+              await addRegenerator("Regenerator B", regenerator2Area, regenerator2Address);
+              await requestInspection(regenerator2Address);
+              await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+            });
+
+            it("does not let the inspector accept it before the accepted inspection expires", async () => {
+              await expect(acceptInspection(2, inspectorAddress)).to.be.revertedWith("Already accepted");
+            });
+
+            it("lets the inspector accept and realize it after the accepted inspection expires", async () => {
+              await advanceBlock(sintropArgs.blocksToExpireAcceptedInspection);
+              await acceptInspection(2, inspectorAddress);
+              await realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+
+              const inspection = await instance.getInspection(2);
+
+              expect(inspection.status).to.equal(STATUS.inspected);
+              expect(await regeneratorRules.verifiedArea()).to.equal(regenerator2Area);
+            });
+          });
+        });
+      });
+
+      context("when the regenerator already had a valid inspection", () => {
+        beforeEach(async () => {
+          await addInspector("Inspector C", inspector3Address);
+
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+          await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+
+          await advanceBlock(sintropArgs.timeBetweenInspections);
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(2, inspector3Address);
+        });
+
+        it("counts the area after the first valid inspection", async () => {
+          expect(await regeneratorRules.verifiedArea()).to.equal(regeneratorArea);
+        });
+
+        context("when the regenerator is denied", () => {
+          beforeEach(async () => {
+            await denyByVotes(regeneratorAddress);
+          });
+
+          it("removes the area from the verified area", async () => {
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+          });
+
+          it("reverts the realization of the second inspection", async () => {
+            await expect(
+              realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address)
+            ).to.be.revertedWith("Regenerator invalid");
+          });
+
+          it("keeps the verified area and the inspections of the regenerator after the reverted realization", async () => {
+            await expect(realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address)).to
+              .be.reverted;
+
+            const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+            expect(regenerator.totalInspections).to.equal(1);
+          });
+
+          it("does not remove the area again when the first inspection is invalidated", async () => {
+            await advanceBlock(sintropArgs.timeBetweenInspections);
+            await instance.connect(user1Address).addInspectionValidation(1, "justification");
+            await instance.connect(user2Address).addInspectionValidation(1, "justification");
+            await instance.connect(user3Address).addInspectionValidation(1, "justification");
+
+            const inspection = await instance.getInspection(1);
+
+            expect(inspection.status).to.equal(STATUS.invalidated);
+            expect(await regeneratorRules.verifiedArea()).to.equal(0);
+          });
+        });
+      });
+
+      context("when another regenerator has an accepted inspection", () => {
+        beforeEach(async () => {
+          await addRegenerator("Regenerator B", regenerator2Area, regenerator2Address);
+          await addInspector("Inspector C", inspector3Address);
+
+          await requestInspection(regeneratorAddress);
+          await requestInspection(regenerator2Address);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+          await acceptInspection(2, inspector3Address);
+
+          await denyByVotes(regeneratorAddress);
+        });
+
+        it("realizes the inspection of the other regenerator", async () => {
+          await realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address);
+
+          const inspection = await instance.getInspection(2);
+
+          expect(inspection.status).to.equal(STATUS.inspected);
+        });
+
+        it("counts only the area of the other regenerator", async () => {
+          await realizeInspection(2, report, treesResultValue, biodiversityResultValue, inspector3Address);
+          await expect(
+            realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress)
+          ).to.be.revertedWith("Regenerator invalid");
+
+          expect(await regeneratorRules.verifiedArea()).to.equal(regenerator2Area);
+          expect(await regeneratorRules.regenerationArea()).to.equal(regenerator2Area);
+        });
+      });
+
+      context("when the regenerator is denied after the inspection is realized", () => {
+        beforeEach(async () => {
+          await requestInspection(regeneratorAddress);
+          await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+          await acceptInspection(1, inspectorAddress);
+          await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+        });
+
+        it("removes the area from the verified area", async () => {
+          expect(await regeneratorRules.verifiedArea()).to.equal(regeneratorArea);
+
+          await denyByVotes(regeneratorAddress);
+
+          expect(await regeneratorRules.verifiedArea()).to.equal(0);
+        });
+      });
+    });
   });
 
   describe("#addInspectionValidation", () => {
@@ -1168,14 +1513,175 @@ describe("InspectionRules", () => {
         await addDeveloper("User 2", user2Address);
         await addDeveloper("User 3", user3Address);
 
+        await addInvitation(owner, user4Address, userTypes.Developer, owner);
+        await addDeveloper("User D", user4Address);
         await instance.connect(user1Address).addInspectionValidation(1, "justification");
         await instance.connect(user2Address).addInspectionValidation(1, "justification");
+        await instance.connect(user4Address).addInspectionValidation(1, "justification");
       });
 
       it("should revert because the inspection status is no longer INSPECTED", async () => {
         await expect(instance.connect(user3Address).addInspectionValidation(1, "justification")).to.be.revertedWith(
           "Penalties already applied"
         );
+      });
+    });
+
+    context("when a zero score inspection is invalidated", () => {
+      let inspectionsCountBefore;
+
+      beforeEach(async () => {
+        await requestInspection(regeneratorAddress);
+        await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+        await acceptInspection(1, inspectorAddress);
+        await realizeInspection(1, report, 0, 0, inspectorAddress);
+
+        await addInvitation(owner, user1Address, userTypes.Developer, owner);
+        await addInvitation(owner, user2Address, userTypes.Developer, owner);
+        await addInvitation(owner, user3Address, userTypes.Developer, owner);
+        await addDeveloper("User 1", user1Address);
+        await addDeveloper("User 2", user2Address);
+        await addDeveloper("User 3", user3Address);
+
+        inspectionsCountBefore = await instance.inspectionsCount();
+
+        await instance.connect(user1Address).addInspectionValidation(1, "justification");
+        await instance.connect(user2Address).addInspectionValidation(1, "justification");
+        await instance.connect(user3Address).addInspectionValidation(1, "justification");
+      });
+
+      it("should mark the inspection as invalidated", async () => {
+        const inspection = await instance.getInspection(1);
+
+        expect(inspection.regenerationScore).to.equal(0);
+        expect(inspection.status).to.equal(3);
+        expect(await instance.inspectionPenalized(1)).to.equal(true);
+      });
+
+      it("should add a penalty to the inspector", async () => {
+        expect(await inspectorRules.totalPenalties(inspectorAddress)).to.equal(1);
+      });
+
+      it("should decrement the inspections count", async () => {
+        expect(await instance.inspectionsCount()).to.equal(inspectionsCountBefore - 1n);
+      });
+
+      it("should keep the era impact unchanged", async () => {
+        const impactPerEra = await instance.impactPerEra(1);
+
+        expect(impactPerEra.trees).to.equal(0);
+        expect(impactPerEra.biodiversity).to.equal(0);
+        expect(impactPerEra.realizedInspections).to.equal(0);
+      });
+
+      it("should keep the regenerator and inspector counters unchanged", async () => {
+        const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+        const inspector = await inspectorRules.getInspector(inspectorAddress);
+
+        expect(regenerator.totalInspections).to.equal(0);
+        expect(regenerator.regenerationScore.score).to.equal(0);
+        expect(inspector.totalInspections).to.equal(0);
+      });
+    });
+
+    context("when a zero score inspection with trees and biodiversity is invalidated", () => {
+      let inspectorLevelBefore;
+
+      beforeEach(async () => {
+        await addInvitation(owner, regenerator2Address, userTypes.Regenerator, owner);
+        await addRegenerator("Regenerator B", 25000, regenerator2Address);
+
+        await requestInspection(regeneratorAddress);
+        await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+        await acceptInspection(1, inspectorAddress);
+        await realizeInspection(1, report, treesResultValue, biodiversityResultValue, inspectorAddress);
+
+        await requestInspection(regenerator2Address);
+        await advanceBlock(sintropArgs.BLOCKS_TO_ACCEPT + 1);
+        await acceptInspection(2, inspectorAddress);
+        // 19 trees and 4 species are below the score thresholds, so the score is zero.
+        await realizeInspection(2, report, 19, 4, inspectorAddress);
+
+        await addInvitation(owner, user1Address, userTypes.Developer, owner);
+        await addInvitation(owner, user2Address, userTypes.Developer, owner);
+        await addInvitation(owner, user3Address, userTypes.Developer, owner);
+        await addDeveloper("User 1", user1Address);
+        await addDeveloper("User 2", user2Address);
+        await addDeveloper("User 3", user3Address);
+
+        inspectorLevelBefore = (await inspectorRules.getInspector(inspectorAddress)).pool.level;
+
+        await instance.connect(user1Address).addInspectionValidation(2, "justification");
+        await instance.connect(user2Address).addInspectionValidation(2, "justification");
+        await instance.connect(user3Address).addInspectionValidation(2, "justification");
+      });
+
+      it("should invalidate the inspection and penalize the inspector", async () => {
+        const inspection = await instance.getInspection(2);
+
+        expect(inspection.regenerationScore).to.equal(0);
+        expect(inspection.status).to.equal(STATUS.invalidated);
+        expect(await inspectorRules.totalPenalties(inspectorAddress)).to.equal(1);
+      });
+
+      it("should not subtract the trees and biodiversity of the zero score inspection", async () => {
+        const positiveInspection = await instance.getInspection(1);
+        const zeroInspection = await instance.getInspection(2);
+        const positiveEraImpact = await instance.impactPerEra(positiveInspection.inspectedAtEra);
+        const zeroEraImpact = await instance.impactPerEra(zeroInspection.inspectedAtEra);
+
+        expect(positiveEraImpact.trees).to.equal(treesResultValue);
+        expect(positiveEraImpact.biodiversity).to.equal(biodiversityResultValue);
+        expect(positiveEraImpact.realizedInspections).to.equal(1);
+        expect(zeroEraImpact.trees).to.equal(0);
+        expect(zeroEraImpact.biodiversity).to.equal(0);
+        expect(zeroEraImpact.realizedInspections).to.equal(0);
+      });
+
+      it("should keep the counters and levels of the positive score inspection", async () => {
+        const inspector = await inspectorRules.getInspector(inspectorAddress);
+        const regenerator = await regeneratorRules.getRegenerator(regeneratorAddress);
+        const regenerator2 = await regeneratorRules.getRegenerator(regenerator2Address);
+
+        expect(inspector.totalInspections).to.equal(1);
+        expect(inspector.pool.level).to.equal(inspectorLevelBefore);
+        expect(regenerator.totalInspections).to.equal(1);
+        expect(regenerator2.totalInspections).to.equal(0);
+      });
+    });
+
+    context("when zero score inspections reach the max penalties", () => {
+      beforeEach(async () => {
+        await addInvitation(owner, regenerator2Address, userTypes.Regenerator, owner);
+        await addRegenerator("Regenerator B", 25000, regenerator2Address);
+
+        await addInvitation(owner, user1Address, userTypes.Developer, owner);
+        await addInvitation(owner, user2Address, userTypes.Developer, owner);
+        await addInvitation(owner, user3Address, userTypes.Developer, owner);
+        await addDeveloper("User 1", user1Address);
+        await addDeveloper("User 2", user2Address);
+        await addDeveloper("User 3", user3Address);
+
+        await requestInspection(regeneratorAddress);
+        await advanceBlock(sintropArgs.acceptInspectionDelayBlocks);
+        await acceptInspection(1, inspectorAddress);
+        await realizeInspection(1, report, 0, 0, inspectorAddress);
+        await instance.connect(user1Address).addInspectionValidation(1, "justification");
+        await instance.connect(user2Address).addInspectionValidation(1, "justification");
+        await instance.connect(user3Address).addInspectionValidation(1, "justification");
+
+        await requestInspection(regenerator2Address);
+        await advanceBlock(sintropArgs.BLOCKS_TO_ACCEPT + 1);
+        await acceptInspection(2, inspectorAddress);
+        await realizeInspection(2, report, 0, 0, inspectorAddress);
+        await instance.connect(user1Address).addInspectionValidation(2, "justification");
+        await instance.connect(user2Address).addInspectionValidation(2, "justification");
+        await instance.connect(user3Address).addInspectionValidation(2, "justification");
+      });
+
+      it("should deny the inspector", async () => {
+        expect(await inspectorRules.totalPenalties(inspectorAddress)).to.equal(await inspectorRules.maxPenalties());
+        expect(await communityRules.isDenied(inspectorAddress)).to.equal(true);
       });
     });
 
@@ -1215,23 +1721,40 @@ describe("InspectionRules", () => {
             expect(await instance.inspectionPenalized(1)).to.be.false;
           });
 
-          it("should grant a validation point to the voter", async () => {
-            const userPoints = await validationRules.validationPoints(user1Address);
-            expect(userPoints).to.equal(1);
+          it("should not grant a validation point to the voter", async () => {
+            expect(await validationRules.validationPoints(user1Address)).to.equal(0);
+          });
+
+          it("should not allow claiming a point while the inspection is valid", async () => {
+            await expect(instance.connect(user1Address).claimValidationPoint(1)).to.be.revertedWith(
+              "Inspection not invalidated"
+            );
           });
         });
 
-        context("when have 2 validations (half of the validators)", () => {
+        context("when have 3 validations", () => {
           context("when inspection score is positive", () => {
             beforeEach(async () => {
               await instance.connect(user1Address).addInspectionValidation(1, "justification");
               await instance.connect(user2Address).addInspectionValidation(1, "justification");
+              await instance.connect(user3Address).addInspectionValidation(1, "justification");
             });
 
             it("add validations", async () => {
               const inspection = await instance.getInspection(1);
 
-              expect(inspection.validationsCount).to.equal(2);
+              expect(inspection.validationsCount).to.equal(3);
+            });
+
+            it("should grant one point to each voter that claims it", async () => {
+              await instance.connect(user1Address).claimValidationPoint(1);
+              await instance.connect(user2Address).claimValidationPoint(1);
+
+              expect(await validationRules.validationPoints(user1Address)).to.equal(1);
+              expect(await validationRules.validationPoints(user2Address)).to.equal(1);
+              await expect(instance.connect(user1Address).claimValidationPoint(1)).to.be.revertedWith(
+                "Point already claimed"
+              );
             });
 
             it("decrement inspectionsTreesImpact", async () => {
@@ -1300,10 +1823,13 @@ describe("InspectionRules", () => {
             await inspectorRules.setContractCall(owner, owner);
             await inspectorRules.addPenalty(inspectorAddress, 1);
 
-            await communityRules.setContractCall(user1Address, validationRules.target);
+            await communityRules.setContractCall(user1Address, validationRules.target, ethers.ZeroAddress);
             await instance.connect(user1Address).addInspectionValidation(1, "justification");
 
-            await communityRules.setContractCall(user2Address, validationRules.target);
+            await communityRules.setContractCall(user3Address, validationRules.target, ethers.ZeroAddress);
+            await instance.connect(user3Address).addInspectionValidation(1, "justification");
+
+            await communityRules.setContractCall(user2Address, validationRules.target, ethers.ZeroAddress);
             await inspectorRules.setContractCall(instance.target);
             await instance.connect(user2Address).addInspectionValidation(1, "justification");
           });
@@ -1389,17 +1915,29 @@ describe("InspectionRules", () => {
           });
         });
 
-        context("when have 2 validations (half of the validators)", () => {
+        context("when have 3 validations", () => {
           context("when inspection score is positive", () => {
             beforeEach(async () => {
               await instance.connect(user1Address).addInspectionValidation(1, "justification");
               await instance.connect(user2Address).addInspectionValidation(1, "justification");
+              await instance.connect(user3Address).addInspectionValidation(1, "justification");
             });
 
             it("add validations", async () => {
               const inspection = await instance.getInspection(1);
 
-              expect(inspection.validationsCount).to.equal(2);
+              expect(inspection.validationsCount).to.equal(3);
+            });
+
+            it("should grant one point to each voter that claims it", async () => {
+              await instance.connect(user1Address).claimValidationPoint(1);
+              await instance.connect(user2Address).claimValidationPoint(1);
+
+              expect(await validationRules.validationPoints(user1Address)).to.equal(1);
+              expect(await validationRules.validationPoints(user2Address)).to.equal(1);
+              await expect(instance.connect(user1Address).claimValidationPoint(1)).to.be.revertedWith(
+                "Point already claimed"
+              );
             });
 
             it("decrement inspectionsTreesImpact", async () => {
@@ -1463,10 +2001,13 @@ describe("InspectionRules", () => {
             await inspectorRules.setContractCall(owner, owner);
             await inspectorRules.addPenalty(inspectorAddress, 1);
 
-            await communityRules.setContractCall(user1Address, validationRules.target);
+            await communityRules.setContractCall(user1Address, validationRules.target, ethers.ZeroAddress);
             await instance.connect(user1Address).addInspectionValidation(1, "justification");
 
-            await communityRules.setContractCall(user2Address, validationRules.target);
+            await communityRules.setContractCall(user3Address, validationRules.target, ethers.ZeroAddress);
+            await instance.connect(user3Address).addInspectionValidation(1, "justification");
+
+            await communityRules.setContractCall(user2Address, validationRules.target, ethers.ZeroAddress);
             await inspectorRules.setContractCall(instance.target);
             await instance.connect(user2Address).addInspectionValidation(1, "justification");
           });
@@ -1568,17 +2109,29 @@ describe("InspectionRules", () => {
           });
         });
 
-        context("when have 2 validations (votesToInvalidate)", () => {
+        context("when have 3 validations (votesToInvalidate)", () => {
           context("when inspection score is positive", () => {
             beforeEach(async () => {
               await instance.connect(user1Address).addInspectionValidation(1, "justification");
               await instance.connect(user2Address).addInspectionValidation(1, "justification");
+              await instance.connect(resea1Address).addInspectionValidation(1, "justification");
             });
 
             it("add validations", async () => {
               const inspection = await instance.getInspection(1);
 
-              expect(inspection.validationsCount).to.equal(2);
+              expect(inspection.validationsCount).to.equal(3);
+            });
+
+            it("should grant one point to each voter that claims it", async () => {
+              await instance.connect(user1Address).claimValidationPoint(1);
+              await instance.connect(user2Address).claimValidationPoint(1);
+
+              expect(await validationRules.validationPoints(user1Address)).to.equal(1);
+              expect(await validationRules.validationPoints(user2Address)).to.equal(1);
+              await expect(instance.connect(user1Address).claimValidationPoint(1)).to.be.revertedWith(
+                "Point already claimed"
+              );
             });
 
             it("decrement inspectionsTreesImpact", async () => {
@@ -1642,10 +2195,13 @@ describe("InspectionRules", () => {
             await inspectorRules.setContractCall(owner, owner);
             await inspectorRules.addPenalty(inspectorAddress, 1);
 
-            await communityRules.setContractCall(user1Address, validationRules.target);
+            await communityRules.setContractCall(user1Address, validationRules.target, ethers.ZeroAddress);
             await instance.connect(user1Address).addInspectionValidation(1, "justification");
 
-            await communityRules.setContractCall(user2Address, validationRules.target);
+            await communityRules.setContractCall(user3Address, validationRules.target, ethers.ZeroAddress);
+            await instance.connect(user3Address).addInspectionValidation(1, "justification");
+
+            await communityRules.setContractCall(user2Address, validationRules.target, ethers.ZeroAddress);
             await inspectorRules.setContractCall(instance.target);
             await instance.connect(user2Address).addInspectionValidation(1, "justification");
           });
