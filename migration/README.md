@@ -86,11 +86,15 @@ penalties, invalidation votes, invalidated works or delations. None of them exis
 
 ## Verifying a deployment
 
-With the v2 addresses saved by the `deploy` step:
+The v2 was deployed with the era 0 scenario. Its addresses are in `v2-mainnet-addresses.json`, saved by the `deploy`
+step with the scenario and the era 0 payout:
 
 ```bash
-MIGRATION_SNAPSHOT=migration/snapshots/v1-3831863 MIGRATION_ADDRESSES=<addresses file> MIGRATION_STEP=verify \
+MIGRATION_SCENARIO=era0 MIGRATION_SNAPSHOT=migration/snapshots/v1-3831863 \
+  MIGRATION_ADDRESSES=migration/v2-mainnet-addresses.json MIGRATION_STEP=verify \
   npx hardhat run --config scripts/migration/hardhat.mainnet.config.js --network mainnet scripts/migration/migrate.js
 ```
+
+The step reads the latest block, so any use of the v2 after the migration shows up as a difference.
 
 `migrator()` must return the zero address in every contract after the `close` step.
